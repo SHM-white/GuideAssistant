@@ -11,5 +11,6 @@
     <Compile Include="../../GuideAssistant/Services/DirectionService.cs" Link="DirectionService.cs" />
     <Compile Include="../../GuideAssistant/Services/HotkeyProfileMerger.cs" Link="HotkeyProfileMerger.cs" />
     <Compile Include="../../GuideAssistant/Models/HotkeyProfile.cs" Link="HotkeyProfile.cs" />
+    <Compile Include="../../GuideAssistant/Services/NavigationInput.cs" Link="NavigationInput.cs" />
   </ItemGroup>
 </Project>

@@ -76,24 +76,10 @@ public partial class ToolbarViewModel : ObservableObject
 
     private void Navigate(string? input)
     {
-        if (string.IsNullOrWhiteSpace(input)) return;
-        input = input.Trim();
-        if (!IsLikelyUrl(input)) input = $"https://www.bing.com/search?q={Uri.EscapeDataString(input)}";
-        else if (!input.StartsWith("http://") && !input.StartsWith("https://")) input = $"https://{input}";
-        UrlBarText = input;
-        NavigateToUrlRequested?.Invoke(input);
-    }
-
-    private static bool IsLikelyUrl(string input)
-    {
-        if (input.StartsWith("http://") || input.StartsWith("https://")) return true;
-        if (input.Contains(' ')) return false;
-        if (input.Any(c => c >= 0x4E00 && c <= 0x9FFF)) return false;
-        if (input.Contains('.')) return true;
-        if (input.StartsWith("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-        if (Uri.TryCreate($"https://{input}", UriKind.Absolute, out var uri))
-            return uri.Host.Contains('.') || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
-        return false;
+        var destination = NavigationInput.Resolve(input);
+        if (destination == null) return;
+        UrlBarText = destination;
+        NavigateToUrlRequested?.Invoke(destination);
     }
 
     private void MainViewModel_RequestAction(WebViewAction action) => WebViewActionRequested?.Invoke(action);
