@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using GuideAssistant.Data;
 using GuideAssistant.Models;
 using Serilog;
@@ -12,10 +11,10 @@ public class GameDetector : IDisposable
     private readonly GameRepository _repo;
     private readonly ProcessLauncher _launcher;
     private Timer? _timer;
-    private HashSet<string> _activeGames = new();
+    private readonly Dictionary<int, GameConfig> _activeGames = new();
+    private readonly object _stateGate = new();
     private List<GameConfig> _configs = new();
     private bool _isRunning;
-    private int _checking;
 
     /// <summary>
     /// Gets the game name currently in the foreground, or null if no tracked game is active.
@@ -57,79 +56,99 @@ public class GameDetector : IDisposable
 
     public void Start()
     {
-        if (_isRunning) return;
-        _isRunning = true;
-        _configs = _repo.GetAll();
-        _timer = new Timer(CheckForeground, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
-        Log.Information("GameDetector started, monitoring {Count} games", _configs.Count);
+        lock (_stateGate)
+        {
+            if (_isRunning) return;
+            ReloadConfigs();
+            _isRunning = true;
+            _timer = new Timer(CheckForeground, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
+            Log.Information("GameDetector started, monitoring {Count} games", _configs.Count);
+        }
     }
 
     public void Stop()
     {
-        _isRunning = false;
-        _timer?.Dispose();
-        _timer = null;
-        _launcher.StopAll();
-        _activeGames.Clear();
-        CurrentForegroundGameName = null;
-        _foregroundGameConfigId = null;
-        PublishGuideGame(null);
+        lock (_stateGate)
+        {
+            _isRunning = false;
+            _timer?.Dispose();
+            _timer = null;
+            _launcher.StopAll();
+            _activeGames.Clear();
+            CurrentForegroundGameName = null;
+            if (_foregroundGameConfigId is not null)
+            {
+                _foregroundGameConfigId = null;
+                ForegroundGameChanged?.Invoke(null);
+            }
+            PublishGuideGame(null);
+        }
     }
 
     public void ReloadConfigs()
     {
-        _configs = _repo.GetAll();
+        Volatile.Write(ref _configs, _repo.GetAll());
     }
 
     private void CheckForeground(object? state)
     {
-        if (!_isRunning || Interlocked.Exchange(ref _checking, 1) != 0) return;
+        // Don't stack scans while a previous one is running or race Stop().
+        if (!Monitor.TryEnter(_stateGate)) return;
         try
         {
-            // Loss of foreground focus is NOT a game exit.
+            if (!_isRunning) return;
+            // Loss of foreground focus is not a game exit.
             var hwnd = GetForegroundWindow();
             uint foregroundPid = 0;
             if (hwnd != IntPtr.Zero) GetWindowThreadProcessId(hwnd, out foregroundPid);
-            var foregroundProcess = foregroundPid == 0 ? "" : GetProcessName((int)foregroundPid);
+
+            var paths = new Dictionary<string, GameConfig>(StringComparer.OrdinalIgnoreCase);
+            foreach (var config in Volatile.Read(ref _configs).OrderBy(c => c.Id))
+            {
+                if (config.AutoDetect && GameExecutablePath.Normalize(config.GamePath) is { } path)
+                    paths.TryAdd(path, config);
+            }
+
             GameConfig? focusedGame = null;
             var runningGames = new Dictionary<int, GameConfig>();
-
-            foreach (var config in _configs)
+            foreach (var name in paths.Keys.Select(Path.GetFileNameWithoutExtension)
+                         .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (!config.AutoDetect) continue;
-                var executable = System.IO.Path.GetFileNameWithoutExtension(config.GamePath);
-                if (string.IsNullOrWhiteSpace(executable)) continue;
-
-                bool running;
                 try
                 {
-                    var processes = Process.GetProcessesByName(executable);
-                    running = processes.Length > 0;
-                    foreach (var process in processes) process.Dispose();
+                    foreach (var process in Process.GetProcessesByName(name))
+                    {
+                        using (process)
+                        {
+                            // Never substitute file names when Windows won't reveal the full path.
+                            var path = GameExecutablePath.ReadProcessPath(process.Id);
+                            if (path is null || !paths.TryGetValue(path, out var config)) continue;
+                            runningGames[config.Id] = config;
+                            if ((uint)process.Id == foregroundPid) focusedGame = config;
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning(ex, "Game process query failed for {Exe}", executable);
-                    continue;
+                    Log.Warning(ex, "Game process query failed for {Exe}", name);
                 }
-
-                if (running) runningGames[config.Id] = config;
-                if (running && _activeGames.Add(config.GameName))
-                {
-                    _launcher.LaunchHelper(config);
-                    GameStateChanged?.Invoke(config, true);
-                    Log.Information("Game process started: {Game}", config.GameName);
-                }
-                else if (!running && _activeGames.Remove(config.GameName))
-                {
-                    _launcher.StopHelper(config);
-                    GameStateChanged?.Invoke(config, false);
-                    Log.Information("Game process exited: {Game}", config.GameName);
-                }
-
-                if (running && string.Equals(foregroundProcess, executable, StringComparison.OrdinalIgnoreCase))
-                    focusedGame = config;
             }
+
+            foreach (var stopped in _activeGames.Values.Where(c => !runningGames.ContainsKey(c.Id)).ToArray())
+            {
+                _activeGames.Remove(stopped.Id);
+                _launcher.StopHelper(stopped);
+                GameStateChanged?.Invoke(stopped, false);
+                Log.Information("Game process exited or tracking was disabled: {Game}", stopped.GameName);
+            }
+            foreach (var config in runningGames.Values)
+            {
+                if (!_activeGames.TryAdd(config.Id, config)) continue;
+                _launcher.LaunchHelper(config);
+                GameStateChanged?.Invoke(config, true);
+                Log.Information("Game process started: {Game}", config.GameName);
+            }
+
             CurrentForegroundGameName = focusedGame?.GameName;
             PublishGuideGame(GameGuideScope.Resolve(focusedGame, CurrentGuideGame, runningGames));
             if (_foregroundGameConfigId != focusedGame?.Id)
@@ -144,18 +163,8 @@ public class GameDetector : IDisposable
         }
         finally
         {
-            Interlocked.Exchange(ref _checking, 0);
+            Monitor.Exit(_stateGate);
         }
-    }
-
-    private static string GetProcessName(int pid)
-    {
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            return p.ProcessName;
-        }
-        catch { return string.Empty; }
     }
 
     [DllImport("user32.dll")]
@@ -172,12 +181,12 @@ public class GameDetector : IDisposable
 
 public class ProcessLauncher
 {
-    private readonly Dictionary<string, Process> _activeHelpers = new();
+    private readonly Dictionary<int, Process> _activeHelpers = new();
 
     public void LaunchHelper(GameConfig config)
     {
         if (string.IsNullOrEmpty(config.HelperPath)) return;
-        if (_activeHelpers.ContainsKey(config.GameName)) return;
+        if (_activeHelpers.ContainsKey(config.Id)) return;
 
         try
         {
@@ -192,7 +201,7 @@ public class ProcessLauncher
             var proc = Process.Start(psi);
             if (proc != null)
             {
-                _activeHelpers[config.GameName] = proc;
+                _activeHelpers[config.Id] = proc;
                 Log.Information("Helper launched: {Helper} for {Game}", config.HelperPath, config.GameName);
             }
         }
@@ -204,14 +213,13 @@ public class ProcessLauncher
 
     public void StopHelper(GameConfig config)
     {
-        if (_activeHelpers.TryGetValue(config.GameName, out var proc))
+        if (_activeHelpers.TryGetValue(config.Id, out var proc))
         {
             try
             {
                 if (!proc.HasExited)
                 {
                     proc.Kill(entireProcessTree: true);
-                    proc.WaitForExit(3000);
                 }
                 proc.Dispose();
                 Log.Information("Helper stopped for {Game}", config.GameName);
@@ -220,7 +228,7 @@ public class ProcessLauncher
             {
                 Log.Error(ex, "Failed to stop helper for {Game}", config.GameName);
             }
-            _activeHelpers.Remove(config.GameName);
+            _activeHelpers.Remove(config.Id);
         }
     }
 

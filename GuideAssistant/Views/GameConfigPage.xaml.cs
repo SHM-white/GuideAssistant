@@ -48,7 +48,7 @@ public sealed partial class GameConfigPage : Page
     private async void AddBtn_Click(object sender, RoutedEventArgs e)
     {
         var nameBox = new TextBox { PlaceholderText = "游戏名称", Margin = new Thickness(0, 0, 0, 8) };
-        var pathBox = new TextBox { PlaceholderText = "游戏 exe 路径", Margin = new Thickness(0, 0, 0, 8) };
+        var pathBox = new TextBox { PlaceholderText = "游戏 exe 完整路径", Margin = new Thickness(0, 0, 0, 8) };
         var helperBox = new TextBox { PlaceholderText = "辅助器 exe 路径 (可选)", Margin = new Thickness(0, 0, 0, 8) };
         var argsBox = new TextBox { PlaceholderText = "启动参数 (可选)" };
         var autoDetect = new CheckBox { Content = "检测到游戏时自动应用专属快捷键", IsChecked = true };
@@ -68,8 +68,8 @@ public sealed partial class GameConfigPage : Page
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
-            if (string.IsNullOrWhiteSpace(nameBox.Text) ||
-                !pathBox.Text.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            var path = GameExecutablePath.Normalize(pathBox.Text);
+            if (string.IsNullOrWhiteSpace(nameBox.Text) || path is null)
             {
                 await ShowInvalidGameAsync();
                 return;
@@ -77,7 +77,7 @@ public sealed partial class GameConfigPage : Page
             _repo.Add(new GameConfig
             {
                 GameName = nameBox.Text.Trim(),
-                GamePath = pathBox.Text.Trim(),
+                GamePath = path,
                 HelperPath = helperBox.Text.Trim(),
                 LaunchArgs = argsBox.Text.Trim(),
                 AutoDetect = autoDetect.IsChecked == true
@@ -111,14 +111,14 @@ public sealed partial class GameConfigPage : Page
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
-            if (string.IsNullOrWhiteSpace(nameBox.Text) ||
-                !pathBox.Text.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            var path = GameExecutablePath.Normalize(pathBox.Text);
+            if (string.IsNullOrWhiteSpace(nameBox.Text) || path is null)
             {
                 await ShowInvalidGameAsync();
                 return;
             }
             config.GameName = nameBox.Text.Trim();
-            config.GamePath = pathBox.Text.Trim();
+            config.GamePath = path;
             config.HelperPath = helperBox.Text.Trim();
             config.LaunchArgs = argsBox.Text.Trim();
             config.AutoDetect = autoDetect.IsChecked == true;
