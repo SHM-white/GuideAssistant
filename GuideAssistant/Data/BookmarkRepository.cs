@@ -138,6 +138,7 @@ public class GameRepository
         using var conn = _db.CreateConnection();
         using var tx = conn.BeginTransaction();
         conn.Execute("UPDATE bookmarks SET game_config_id=NULL WHERE game_config_id=@id", new { id }, tx);
+        conn.Execute("DELETE FROM game_guide_resume WHERE game_config_id=@id", new { id }, tx);
         conn.Execute("DELETE FROM game_configs WHERE id=@id", new { id }, tx);
         tx.Commit();
         GamesChanged?.Invoke();

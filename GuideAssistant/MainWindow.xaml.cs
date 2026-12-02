@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Messaging;
 using CommunityToolkit.Mvvm.Input;
+using GuideAssistant.Data;
 using GuideAssistant.Controls;
 using GuideAssistant.Helpers;
 using GuideAssistant.Models;
@@ -374,37 +375,49 @@ public sealed partial class MainWindow : Window
         _toolbarVM.TabSwitched += tab => LoadTab(tab);
         _toolbarVM.SettingsRequested += OpenSettingsWindow;
         _toolbarVM.SaveVideoMomentRequested += SaveVideoMomentAsync;
+        _toolbarVM.ReadGuidePositionRequested += ReadGuidePositionAsync;
+    }
+
+    private async Task<GameGuideResume?> ReadGuidePositionAsync()
+    {
+        var tab = _tabManager.ActiveTab;
+        var url = tab?.Url;
+        var version = _bilibiliNavigationVersion;
+        if (tab is null || !BilibiliMomentLink.IsVideoUrl(url)) return null;
+
+        var json = await WebViewControl.ExecuteScript("window.__gv_player?.getTime() ?? null");
+        if (!ReferenceEquals(tab, _tabManager.ActiveTab) || tab.Url != url ||
+            _bilibiliNavigationVersion != version || string.IsNullOrWhiteSpace(json))
+            return null;
+
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("current", out var current) ||
+            !current.TryGetDouble(out var seconds) ||
+            !BilibiliMomentLink.TryCreate(url, seconds, out var markedUrl, out var second))
+            return null;
+
+        var title = string.IsNullOrWhiteSpace(tab.Title) || tab.Title == "新标签页"
+            ? "B站攻略" : tab.Title;
+        return new GameGuideResume { Url = markedUrl, Title = title, Seconds = second };
     }
 
     private async Task<string> SaveVideoMomentAsync()
     {
-        var active = _tabManager.ActiveTab;
-        if (active == null || !BilibiliMomentLink.IsVideoUrl(active.Url))
-            return "请先打开 B 站视频，再记录播放时间";
-
         try
         {
-            var json = await WebViewControl.ExecuteScript("window.__gv_player?.getTime() ?? null");
-            if (!ReferenceEquals(active, _tabManager.ActiveTab))
-                return "标签页已切换，请重新保存";
-            if (string.IsNullOrWhiteSpace(json))
-                return "播放器尚未加载完成";
-
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
-                !doc.RootElement.TryGetProperty("current", out var current) ||
-                !current.TryGetDouble(out var seconds) ||
-                !BilibiliMomentLink.TryCreate(active.Url, seconds, out var markedUrl, out var second))
-                return "无法读取有效的播放时间";
-
-            if (_bookmarkService.IsUrlBookmarked(markedUrl))
+            var gameId = _gameDetector.BookmarkGameConfigId;
+            var position = await ReadGuidePositionAsync();
+            if (position is null)
+                return "请先打开已加载的 B 站视频，再记录播放时间";
+            if (gameId != _gameDetector.BookmarkGameConfigId)
+                return "游戏已切换，请重新保存";
+            if (_bookmarkService.IsUrlBookmarked(position.Url))
                 return "该时间点已经收藏";
 
-            var timeLabel = BilibiliMomentLink.FormatTime(second);
-            var title = string.IsNullOrWhiteSpace(active.Title) || active.Title == "新标签页"
-                ? "B站攻略" : active.Title;
-            _bookmarkService.QuickAdd($"{title} [{timeLabel}]", markedUrl, tags: "视频时间点",
-                gameConfigId: _gameDetector.BookmarkGameConfigId);
+            var timeLabel = BilibiliMomentLink.FormatTime(position.Seconds);
+            _bookmarkService.QuickAdd($"{position.Title} [{timeLabel}]", position.Url, tags: "视频时间点",
+                gameConfigId: gameId);
             return $"已收藏 {timeLabel}，从右侧收藏夹点击跳转";
         }
         catch (Exception ex)

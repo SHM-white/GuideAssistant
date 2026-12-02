@@ -60,6 +60,7 @@ namespace GuideAssistant
             services.AddSingleton<BookmarkRepository>();
             services.AddSingleton<FolderRepository>();
             services.AddSingleton<GameRepository>();
+            services.AddSingleton<GameGuideResumeRepository>();
             services.AddSingleton<HotkeyRepository>();
             services.AddSingleton<WindowStateRepository>();
 

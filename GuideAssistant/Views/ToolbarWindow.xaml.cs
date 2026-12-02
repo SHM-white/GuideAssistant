@@ -1,4 +1,5 @@
 using GuideAssistant.Models;
+using GuideAssistant.Data;
 using GuideAssistant.Services;
 using GuideAssistant.ViewModels;
 using Microsoft.UI.Windowing;
@@ -17,6 +18,8 @@ public sealed partial class ToolbarWindow : Window
     private readonly TabManager _tabManager;
     private readonly BookmarkService _bookmarkService;
     private readonly GameDetector _gameDetector;
+    private readonly GameGuideResumeRepository _guideResumes;
+    private bool _savingGuideResume;
     private bool _suppressSelectionChanged;
     private bool _allowClose;
 
@@ -32,7 +35,8 @@ public sealed partial class ToolbarWindow : Window
         ToolbarViewModel viewModel,
         TabManager tabManager,
         BookmarkService bookmarkService,
-        GameDetector gameDetector)
+        GameDetector gameDetector,
+        GameGuideResumeRepository guideResumes)
     {
         InitializeComponent();
 
@@ -40,6 +44,7 @@ public sealed partial class ToolbarWindow : Window
         _tabManager = tabManager;
         _bookmarkService = bookmarkService;
         _gameDetector = gameDetector;
+        _guideResumes = guideResumes;
 
         InitializeWindow();
         InitializeTabList();
@@ -211,6 +216,7 @@ public sealed partial class ToolbarWindow : Window
         GuideGameStatusText.Text = guideGame is not null
             ? $"正在跟随：{guideGame.GameName}"
             : "未检测到运行中的已配置游戏，显示全部收藏";
+        RefreshGuideResume(guideGame?.Id);
         allBookmarks = GameGuideScope.Filter(allBookmarks, guideGame?.Id);
         _bookmarkRootNodes = new ObservableCollection<BookmarkTreeNode>();
 
@@ -318,6 +324,68 @@ public sealed partial class ToolbarWindow : Window
         }
 
         BookmarksTreeView.ItemsSource = _bookmarkRootNodes;
+    }
+
+    private void RefreshGuideResume(int? gameId)
+    {
+        GuideResumeActions.Visibility = gameId.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (gameId is not int id) return;
+        SaveGuideResumeButton.IsEnabled = !_savingGuideResume;
+        GameGuideResume? position = null;
+        try { position = _guideResumes.Read(id); }
+        catch (Exception ex) { Log.Warning(ex, "Could not read the guide resume point"); }
+        OpenGuideResumeButton.IsEnabled = position is not null;
+        ToolTipService.SetToolTip(OpenGuideResumeButton, position is null ? "还没有为这个游戏保存的续播点" :
+            $"{position.Title} · {BilibiliMomentLink.FormatTime(position.Seconds)}");
+    }
+
+    private async void SaveGuideResume_Click(object sender, RoutedEventArgs e)
+    {
+        if (_savingGuideResume || _gameDetector.CurrentGuideGame is not { } game) return;
+        _savingGuideResume = true;
+        SaveGuideResumeButton.IsEnabled = false;
+        try
+        {
+            var position = await _viewModel.ReadGuidePositionAsync();
+            if (_allowClose) return;
+            if (_gameDetector.BookmarkGameConfigId != game.Id)
+                MomentStatusText.Text = "游戏已切换，未修改续播点";
+            else if (position is null)
+                MomentStatusText.Text = "请先打开已加载的 B 站攻略视频";
+            else if (_guideResumes.Save(game.Id, position))
+                MomentStatusText.Text = $"已为 {game.GameName} 保存 {BilibiliMomentLink.FormatTime(position.Seconds)}";
+            else
+                MomentStatusText.Text = "游戏配置已删除，未保存续播点";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not save the guide resume point");
+            if (!_allowClose) MomentStatusText.Text = "保存续播点失败，请重试";
+        }
+        finally
+        {
+            _savingGuideResume = false;
+            if (!_allowClose)
+                RefreshGuideResume(BookmarkGrouping.SelectedIndex == 2 ? _gameDetector.BookmarkGameConfigId : null);
+        }
+    }
+
+    private void OpenGuideResume_Click(object sender, RoutedEventArgs e)
+    {
+        if (_gameDetector.BookmarkGameConfigId is not int id) return;
+        try
+        {
+            var position = _guideResumes.Read(id);
+            if (position is null || !BilibiliMomentLink.IsVideoUrl(position.Url)) return;
+            var tab = _tabManager.AddTab(position.Url);
+            _viewModel.SelectTabCommand.Execute(tab);
+            NavBarControl.SetUrl(tab.Url);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not open the guide resume point");
+            MomentStatusText.Text = "无法打开续播点，请重试";
+        }
     }
 
     private static BookmarkTreeNode CreateBookmarkNode(Bookmark bm)

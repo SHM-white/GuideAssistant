@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GuideAssistant.Models;
+using GuideAssistant.Data;
 using GuideAssistant.Services;
 using Serilog;
 
@@ -34,6 +35,10 @@ public partial class ToolbarViewModel : ObservableObject
 
     // The main window owns the WebView2 player and provides the playback position.
     public event Func<Task<string>>? SaveVideoMomentRequested;
+    public event Func<Task<GameGuideResume?>>? ReadGuidePositionRequested;
+
+    public Task<GameGuideResume?> ReadGuidePositionAsync() =>
+        ReadGuidePositionRequested?.Invoke() ?? Task.FromResult<GameGuideResume?>(null);
 
     public async Task<string> SaveVideoMomentAsync()
     {

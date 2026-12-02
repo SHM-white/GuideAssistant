@@ -65,6 +65,13 @@ public class Database
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
 
+            CREATE TABLE IF NOT EXISTS game_guide_resume (
+                game_config_id INTEGER PRIMARY KEY REFERENCES game_configs(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                seconds INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS hotkey_profiles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,

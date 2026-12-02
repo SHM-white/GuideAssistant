@@ -156,6 +156,13 @@
                     </ComboBox>
                     <TextBlock x:Name="GuideGameStatusText" Visibility="Collapsed"
                                FontSize="11" Opacity="0.8" TextWrapping="Wrap" />
+                    <StackPanel x:Name="GuideResumeActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
+                        <Button x:Name="SaveGuideResumeButton" Content="记续播点"
+                                Click="SaveGuideResume_Click"
+                                ToolTipService.ToolTip="为当前游戏记住这个 B 站视频和播放位置" />
+                        <Button x:Name="OpenGuideResumeButton" Content="继续攻略"
+                                Click="OpenGuideResume_Click" />
+                    </StackPanel>
                     <TextBlock x:Name="MomentStatusText"
                                FontSize="11" Opacity="0.65" TextWrapping="Wrap" />
                 </StackPanel>
