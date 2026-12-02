@@ -5,6 +5,8 @@ static void Expect(bool actual, bool expected, string description)
     if (actual != expected)
         throw new Exception($"{description}: expected {expected}, got {actual}");
 }
+BookmarkTabReuseTests.Run();
+
 var keys = new HotkeyPressTracker();
 Expect(keys.OnKeyDown(0x4B), true, "first press");
 Expect(keys.OnKeyDown(0x4B), false, "auto-repeat does not retrigger");
