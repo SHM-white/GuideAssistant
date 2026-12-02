@@ -147,18 +147,29 @@
                 </Grid>
 
                 <StackPanel Grid.Row="1" Margin="10,0,10,4" Spacing="4">
-                    <ComboBox x:Name="BookmarkGrouping" SelectedIndex="0"
-                              AutomationProperties.Name="收藏分组方式">
-                        <ComboBoxItem Content="按游戏分组" Tag="game" />
-                        <ComboBoxItem Content="按文件夹分组" Tag="folder" />
-                        <ComboBoxItem Content="跟随当前游戏" Tag="follow-game" />
-                    </ComboBox>
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="BookmarkGrouping" SelectedIndex="0"
+                                  AutomationProperties.Name="收藏分组方式">
+                            <ComboBoxItem Content="按游戏分组" Tag="game" />
+                            <ComboBoxItem Content="按文件夹分组" Tag="folder" />
+                            <ComboBoxItem Content="跟随当前游戏" Tag="follow-game" />
+                            <ComboBoxItem Content="指定游戏" Tag="pinned-game" />
+                        </ComboBox>
+                        <ComboBox x:Name="PinnedGamePicker" Grid.Column="1" Visibility="Collapsed"
+                                  HorizontalAlignment="Stretch" PlaceholderText="选择游戏"
+                                  AutomationProperties.Name="指定攻略游戏"
+                                  SelectionChanged="PinnedGamePicker_SelectionChanged" />
+                    </Grid>
                     <TextBlock x:Name="GuideGameStatusText" Visibility="Collapsed"
                                FontSize="11" Opacity="0.8" TextWrapping="Wrap" />
                     <StackPanel x:Name="GuideResumeActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
                         <Button x:Name="SaveGuideResumeButton" Content="记续播点"
                                 Click="SaveGuideResume_Click"
-                                ToolTipService.ToolTip="为当前游戏记住这个 B 站视频和播放位置" />
+                                ToolTipService.ToolTip="为当前查看的攻略游戏记住这个 B 站视频和播放位置" />
                         <Button x:Name="OpenGuideResumeButton" Content="继续攻略"
                                 Click="OpenGuideResume_Click" />
                     </StackPanel>

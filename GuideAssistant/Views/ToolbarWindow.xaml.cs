@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Serilog;
 using System.Collections.ObjectModel;
+using System.Globalization;
 
 namespace GuideAssistant.Views;
 
@@ -21,6 +22,10 @@ public sealed partial class ToolbarWindow : Window
     private readonly GameGuideResumeRepository _guideResumes;
     private readonly PreferenceRepository _preferences;
     private const string BookmarkGroupingKey = "toolbar.bookmark_grouping";
+    private const string PinnedGameKey = "toolbar.pinned_guide_game";
+    private IReadOnlyList<GuideGameOption> _pinnedGameOptions = Array.Empty<GuideGameOption>();
+    private int? _pinnedGameId;
+    private bool _updatingPinnedGamePicker;
     private string BookmarkGroupingMode => (BookmarkGrouping.SelectedItem as ComboBoxItem)?.Tag as string ?? "game";
     private bool _savingGuideResume;
     private bool _suppressSelectionChanged;
@@ -208,6 +213,8 @@ public sealed partial class ToolbarWindow : Window
         try
         {
             var saved = _preferences.Read(BookmarkGroupingKey);
+            if (int.TryParse(_preferences.Read(PinnedGameKey), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                _pinnedGameId = id;
             var item = BookmarkGrouping.Items.OfType<ComboBoxItem>().FirstOrDefault(x => x.Tag as string == saved);
             if (item is not null) BookmarkGrouping.SelectedItem = item;
         }
@@ -226,18 +233,69 @@ public sealed partial class ToolbarWindow : Window
         });
     }
 
+    private sealed record GuideGameOption(int Id, string Name);
+    private GuideGameOption? SelectedPinnedGame => (PinnedGamePicker.SelectedItem as ComboBoxItem)?.Tag as GuideGameOption;
+
+    private GuideGameOption? GetGuideGame() => BookmarkGroupingMode switch
+    {
+        "follow-game" when _gameDetector.CurrentGuideGame is { } game => new(game.Id, game.GameName),
+        "pinned-game" => SelectedPinnedGame,
+        _ => null
+    };
+
+    private void RefreshPinnedGamePicker()
+    {
+        var pinnedMode = BookmarkGroupingMode == "pinned-game";
+        PinnedGamePicker.Visibility = pinnedMode ? Visibility.Visible : Visibility.Collapsed;
+        if (!pinnedMode) return;
+
+        var options = _bookmarkService.GetAllGames()
+            .Select(game => new GuideGameOption(game.Id, game.GameName)).ToList();
+        if (options.SequenceEqual(_pinnedGameOptions)) return;
+
+        _updatingPinnedGamePicker = true;
+        try
+        {
+            _pinnedGameOptions = options;
+            var items = options.Select(option => new ComboBoxItem { Content = option.Name, Tag = option }).ToList();
+            PinnedGamePicker.ItemsSource = items;
+            PinnedGamePicker.SelectedItem = items.FirstOrDefault(item => item.Tag is GuideGameOption option && option.Id == _pinnedGameId);
+        }
+        finally { _updatingPinnedGamePicker = false; }
+    }
+
+    private void PinnedGamePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_allowClose || _updatingPinnedGamePicker || BookmarkGroupingMode != "pinned-game" ||
+            SelectedPinnedGame is not { } game) return;
+
+        _pinnedGameId = game.Id;
+        try { _preferences.Save(PinnedGameKey, game.Id.ToString(CultureInfo.InvariantCulture)); }
+        catch (Exception ex) { Log.Warning(ex, "Could not save the pinned guide game"); }
+        RefreshBookmarksPanel();
+    }
+
     private void RefreshBookmarksPanel()
     {
+        if (_allowClose) return;
         var allBookmarks = string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText)
             ? _bookmarkService.GetAll()
             : _bookmarkService.Search(_viewModel.BookmarkSearchText);
 
-        var followGame = BookmarkGroupingMode == "follow-game";
-        var guideGame = followGame ? _gameDetector.CurrentGuideGame : null;
-        GuideGameStatusText.Visibility = followGame ? Visibility.Visible : Visibility.Collapsed;
-        GuideGameStatusText.Text = guideGame is not null
-            ? $"正在跟随：{guideGame.GameName}"
-            : "未检测到运行中的已配置游戏，显示全部收藏";
+        RefreshPinnedGamePicker();
+        var mode = BookmarkGroupingMode;
+        var guideGame = GetGuideGame();
+        GuideGameStatusText.Text = mode switch
+        {
+            "follow-game" => guideGame is not null
+                ? $"正在跟随：{guideGame.Name}"
+                : "未检测到运行中的已配置游戏，显示全部收藏",
+            "pinned-game" when guideGame is null => _pinnedGameOptions.Count == 0
+                ? "请先在设置中添加游戏；目前显示全部收藏。"
+                : "请选择要查看的游戏；目前显示全部收藏。",
+            _ => ""
+        };
+        GuideGameStatusText.Visibility = GuideGameStatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RefreshGuideResume(guideGame?.Id);
         allBookmarks = GameGuideScope.Filter(allBookmarks, guideGame?.Id);
         _bookmarkRootNodes = new ObservableCollection<BookmarkTreeNode>();
@@ -248,8 +306,8 @@ public sealed partial class ToolbarWindow : Window
             {
                 IconGlyph = "\uE7FC",
                 Label = string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText)
-                    ? $"{guideGame.GameName}攻略 ({allBookmarks.Count})"
-                    : $"{guideGame.GameName}内搜索 ({allBookmarks.Count})",
+                    ? $"{guideGame.Name}攻略 ({allBookmarks.Count})"
+                    : $"{guideGame.Name}内搜索 ({allBookmarks.Count})",
                 IsFolder = true
             };
             foreach (var bookmark in allBookmarks) scope.Children.Add(CreateBookmarkNode(bookmark));
@@ -363,19 +421,20 @@ public sealed partial class ToolbarWindow : Window
 
     private async void SaveGuideResume_Click(object sender, RoutedEventArgs e)
     {
-        if (_savingGuideResume || _gameDetector.CurrentGuideGame is not { } game) return;
+        if (_savingGuideResume || GetGuideGame() is not { } game) return;
+        var mode = BookmarkGroupingMode;
         _savingGuideResume = true;
         SaveGuideResumeButton.IsEnabled = false;
         try
         {
             var position = await _viewModel.ReadGuidePositionAsync();
             if (_allowClose) return;
-            if (_gameDetector.BookmarkGameConfigId != game.Id)
-                MomentStatusText.Text = "游戏已切换，未修改续播点";
+            if (BookmarkGroupingMode != mode || GetGuideGame()?.Id != game.Id)
+                MomentStatusText.Text = "攻略范围已切换，未修改续播点";
             else if (position is null)
                 MomentStatusText.Text = "请先打开已加载的 B 站攻略视频";
             else if (_guideResumes.Save(game.Id, position))
-                MomentStatusText.Text = $"已为 {game.GameName} 保存 {BilibiliMomentLink.FormatTime(position.Seconds)}";
+                MomentStatusText.Text = $"已为 {game.Name} 保存 {BilibiliMomentLink.FormatTime(position.Seconds)}";
             else
                 MomentStatusText.Text = "游戏配置已删除，未保存续播点";
         }
@@ -388,13 +447,13 @@ public sealed partial class ToolbarWindow : Window
         {
             _savingGuideResume = false;
             if (!_allowClose)
-                RefreshGuideResume(BookmarkGroupingMode == "follow-game" ? _gameDetector.BookmarkGameConfigId : null);
+                RefreshGuideResume(GetGuideGame()?.Id);
         }
     }
 
     private void OpenGuideResume_Click(object sender, RoutedEventArgs e)
     {
-        if (_gameDetector.BookmarkGameConfigId is not int id) return;
+        if (GetGuideGame()?.Id is not int id) return;
         try
         {
             var position = _guideResumes.Read(id);
