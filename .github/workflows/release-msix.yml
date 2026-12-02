@@ -306,6 +306,10 @@ jobs:
           }
 
           $signtoolPath = $signTools[0].FullName
+          $manifestTool = Join-Path $signTools[0].DirectoryName 'mt.exe'
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts\Verify-MsixElevation.ps1') `
+            -PackagePath $mainPackagePath -ManifestTool $manifestTool
+
           # The signed package is not a trusted publisher on a clean runner.
           # Distinguish this expected self-signed trust failure from a bad hash,
           # missing signature or unexpected signing identity.

@@ -19,6 +19,8 @@
 
 将脚本提示的 PFX Base64 和密码配置为下面的两个 GitHub Actions Secrets。脚本不会自行上传它们。
 
+**管理员权限分两步判断。** 安装时信任自签名证书，与应用启动时提升权限是两件事。安装后请从 Windows 开始菜单打开 GuideAssistant，而不是从解包目录直接运行 EXE。正式 Release 的 MSIX 声明 `allowElevation`，其中的 `GuideAssistant.exe` 内嵌 `requireAdministrator`；Debug 不要求管理员。无需每次都右键“以管理员身份运行”。如果启动时没有弹窗，可在任务管理器的「详细信息」添加「已提升」列，检查实际进程权限，而不是把是否弹窗等同于是否已提升。
+
 **注意：自签名证书不具备公开 CA 的默认信任。** 安装者在确认软件来源后，需要把公开的 `.cer` 安装到 Windows 的 `TrustedPeople` 证书存储区（通常使用管理员 PowerShell）：
 
 ```powershell
