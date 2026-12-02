@@ -144,7 +144,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowToolbarWindow()
+    private void ShowToolbarWindow(bool resetPlacement = false)
     {
         try
         {
@@ -155,10 +155,7 @@ public sealed partial class MainWindow : Window
                 _toolbarWindow.Activate();
                 ConnectToolbarViewModel();
             }
-            else
-            {
-                _toolbarWindow.AppWindow.Show();
-            }
+            _toolbarWindow.ShowToolbar(resetPlacement);
         }
         catch (Exception ex) { Log.Error(ex, "Failed to show ToolbarWindow"); }
     }
@@ -504,7 +501,7 @@ public sealed partial class MainWindow : Window
             LeftClickCommand = new RelayCommand(() => ShowToolbarWindow()),
             RightClickCommand = new RelayCommand(() =>
             {
-                var result = Win32Helper.ShowPopupMenu(_hwnd, new string?[] { "打开工具窗口", "打开设置", null, "退出应用" });
+                var result = Win32Helper.ShowPopupMenu(_hwnd, new string?[] { "打开工具窗口", "打开设置", "重置工具栏位置", null, "退出应用" });
                 switch (result)
                 {
                     case 1:
@@ -513,7 +510,11 @@ public sealed partial class MainWindow : Window
                     case 2:
                         OpenSettingsWindow();
                         break;
-                    case 4:
+                    case 3:
+                        ShowToolbarWindow(resetPlacement: true);
+                        break;
+                    case 5:
+                        _toolbarWindow?.PersistPlacement();
                         App.Current.Exit();
                         break;
                 }

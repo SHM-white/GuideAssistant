@@ -1,5 +1,6 @@
 using GuideAssistant.Models;
 using GuideAssistant.Data;
+using GuideAssistant.Helpers;
 using GuideAssistant.Services;
 using GuideAssistant.ViewModels;
 using Microsoft.UI.Dispatching;
@@ -12,6 +13,7 @@ using Serilog;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using Windows.Graphics;
 
 namespace GuideAssistant.Views;
 
@@ -23,6 +25,7 @@ public sealed partial class ToolbarWindow : Window
     private readonly GameDetector _gameDetector;
     private readonly GameGuideResumeRepository _guideResumes;
     private readonly PreferenceRepository _preferences;
+    private const string PlacementKey = "toolbar.window_placement";
     private const string BookmarkGroupingKey = "toolbar.bookmark_grouping";
     private const string PinnedGameKey = "toolbar.pinned_guide_game";
     private IReadOnlyList<GuideGameOption> _pinnedGameOptions = Array.Empty<GuideGameOption>();
@@ -35,9 +38,12 @@ public sealed partial class ToolbarWindow : Window
     private bool _savingGuideResume;
     private bool _suppressSelectionChanged;
     private bool _allowClose;
+    private RectInt32? _lastNormalPlacement;
+    private string? _persistedPlacement;
 
     public void CloseForReal()
     {
+        PersistPlacement();
         _allowClose = true;
         Close();
     }
@@ -88,7 +94,9 @@ public sealed partial class ToolbarWindow : Window
         titleBar.ExtendsContentIntoTitleBar = true;
         titleBar.ButtonBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
         titleBar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = 800, Height = 320 });
+        AppWindow.Resize(new SizeInt32 { Width = 800, Height = 320 });
+        RestoreToolbarPlacement();
+        AppWindow.Changed += ToolbarAppWindow_Changed;
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         if (presenter != null) presenter.IsAlwaysOnTop = true;
 
@@ -96,12 +104,69 @@ public sealed partial class ToolbarWindow : Window
         {
             if (_allowClose) return;
             args.Cancel = true;
+            PersistPlacement();
             AppWindow.Hide();
             Log.Information("ToolbarWindow hidden to tray");
         };
 
-        Closed += (s, e) => Log.Information("ToolbarWindow closed");
+        Closed += (_, _) =>
+        {
+            AppWindow.Changed -= ToolbarAppWindow_Changed;
+            Log.Information("ToolbarWindow closed");
+        };
         Log.Information("ToolbarWindow initialized");
+    }
+
+    private void RestoreToolbarPlacement()
+    {
+        try
+        {
+            _persistedPlacement = _preferences.Read(PlacementKey);
+            if (WindowPlacement.Parse(_persistedPlacement) is { } saved)
+                AppWindow.MoveAndResize(WindowPlacement.FitToDisplay(saved));
+        }
+        catch (Exception ex) { Log.Warning(ex, "Could not restore the toolbar position"); }
+        _lastNormalPlacement = WindowPlacement.Capture(AppWindow);
+    }
+
+    private void ToolbarAppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!_allowClose && (args.DidPositionChange || args.DidSizeChange) &&
+            sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+            _lastNormalPlacement = WindowPlacement.Capture(sender);
+    }
+
+    internal void PersistPlacement()
+    {
+        try
+        {
+            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored }
+                && AppWindow.IsVisible)
+                _lastNormalPlacement = WindowPlacement.Capture(AppWindow);
+            if (_lastNormalPlacement is not { } current || current.Width <= 0 || current.Height <= 0) return;
+            var value = WindowPlacement.Serialize(current);
+            if (value == _persistedPlacement) return;
+            _preferences.Save(PlacementKey, value);
+            _persistedPlacement = value;
+        }
+        catch (Exception ex) { Log.Warning(ex, "Could not save the toolbar position"); }
+    }
+
+    internal void ShowToolbar(bool resetPlacement = false)
+    {
+        AppWindow.Show();
+        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        if (presenter.State == OverlappedPresenterState.Minimized || (resetPlacement && presenter.State != OverlappedPresenterState.Restored))
+            presenter.Restore();
+        if (presenter.State != OverlappedPresenterState.Restored) return;
+
+        var current = WindowPlacement.Capture(AppWindow);
+        var desired = resetPlacement ? new RectInt32 { Width = 800, Height = 320 } : current;
+        var visible = WindowPlacement.FitToDisplay(desired, centerOnPrimary: resetPlacement);
+        if (visible.X != current.X || visible.Y != current.Y ||
+            visible.Width != current.Width || visible.Height != current.Height)
+            AppWindow.MoveAndResize(visible);
+        if (resetPlacement) PersistPlacement();
     }
 
     private void WireViewModelEvents()
