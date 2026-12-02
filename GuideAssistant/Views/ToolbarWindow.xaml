@@ -172,6 +172,9 @@
                                 ToolTipService.ToolTip="为当前查看的攻略游戏记住这个 B 站视频和播放位置" />
                         <Button x:Name="OpenGuideResumeButton" Content="继续攻略"
                                 Click="OpenGuideResume_Click" />
+                        <Button x:Name="AutoGuideResumeButton" Content="自动记进度"
+                                Click="AutoGuideResume_Click"
+                                ToolTipService.ToolTip="先记下当前进度，再自动更新这个标签页；关闭后仍保留已记进度" />
                     </StackPanel>
                     <TextBlock x:Name="MomentStatusText"
                                FontSize="11" Opacity="0.65" TextWrapping="Wrap" />

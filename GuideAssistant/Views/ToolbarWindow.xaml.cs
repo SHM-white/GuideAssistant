@@ -2,6 +2,7 @@ using GuideAssistant.Models;
 using GuideAssistant.Data;
 using GuideAssistant.Services;
 using GuideAssistant.ViewModels;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -9,6 +10,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Serilog;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 
 namespace GuideAssistant.Views;
@@ -27,6 +29,9 @@ public sealed partial class ToolbarWindow : Window
     private int? _pinnedGameId;
     private bool _updatingPinnedGamePicker;
     private string BookmarkGroupingMode => (BookmarkGrouping.SelectedItem as ComboBoxItem)?.Tag as string ?? "game";
+    private readonly DispatcherQueueTimer _guideAutosaveTimer;
+    private GuideAutosaveSession? _guideAutosave;
+    private bool _guideAutosavePending;
     private bool _savingGuideResume;
     private bool _suppressSelectionChanged;
     private bool _allowClose;
@@ -55,6 +60,10 @@ public sealed partial class ToolbarWindow : Window
         _gameDetector = gameDetector;
         _guideResumes = guideResumes;
         _preferences = preferences;
+        _guideAutosaveTimer = DispatcherQueue.CreateTimer();
+        _guideAutosaveTimer.Interval = TimeSpan.FromSeconds(15);
+        _guideAutosaveTimer.IsRepeating = true;
+        _guideAutosaveTimer.Tick += AutoGuideResume_Tick;
 
         InitializeWindow();
         InitializeTabList();
@@ -65,6 +74,8 @@ public sealed partial class ToolbarWindow : Window
         Closed += (_, _) =>
         {
             _gameDetector.GuideGameChanged -= OnGuideGameChanged;
+            StopGuideAutosave();
+            _guideAutosaveTimer.Tick -= AutoGuideResume_Tick;
             BookmarkGrouping.SelectionChanged -= BookmarkGrouping_SelectionChanged;
         };
         // Detection can already have completed before the toolbar was created.
@@ -114,6 +125,8 @@ public sealed partial class ToolbarWindow : Window
     {
         _tabManager.Tabs.CollectionChanged += (s, e) =>
         {
+            if (_guideAutosave is { } session && !_tabManager.Tabs.Contains(session.Tab))
+                StopGuideAutosaveAfterNavigation();
             TabListView.ItemsSource = null;
             TabListView.ItemsSource = _tabManager.Tabs;
             SelectActiveTab();
@@ -406,11 +419,49 @@ public sealed partial class ToolbarWindow : Window
         BookmarksTreeView.ItemsSource = _bookmarkRootNodes;
     }
 
+    private sealed class GuideAutosaveSession(int gameId, string mode, TabItem tab,
+        string sourceUrl, GameGuideResume position)
+    {
+        public int GameId { get; } = gameId;
+        public string Mode { get; } = mode;
+        public TabItem Tab { get; } = tab;
+        public string SourceUrl { get; } = sourceUrl;
+        public GameGuideResume Position { get; set; } = position;
+    }
+
+    private void StopGuideAutosave()
+    {
+        if (_guideAutosave is { } session)
+            session.Tab.PropertyChanged -= OnGuideAutosaveTabChanged;
+        _guideAutosave = null;
+        _guideAutosaveTimer.Stop();
+        AutoGuideResumeButton.Content = "自动记进度";
+    }
+
+    private void OnGuideAutosaveTabChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(TabItem.Url) && _guideAutosave is { } session &&
+            ReferenceEquals(sender, session.Tab) && session.Tab.Url != session.SourceUrl)
+            StopGuideAutosaveAfterNavigation();
+    }
+
+    private void StopGuideAutosaveAfterNavigation()
+    {
+        StopGuideAutosave();
+        MomentStatusText.Text = "已离开原视频，保留上一次进度";
+    }
+
     private void RefreshGuideResume(int? gameId)
     {
+        if (_guideAutosave is { } session && (session.GameId != gameId || session.Mode != BookmarkGroupingMode))
+        {
+            StopGuideAutosave();
+            MomentStatusText.Text = "攻略范围已切换，保留上一次进度";
+        }
         GuideResumeActions.Visibility = gameId.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (gameId is not int id) return;
         SaveGuideResumeButton.IsEnabled = !_savingGuideResume;
+        AutoGuideResumeButton.IsEnabled = !_savingGuideResume;
         GameGuideResume? position = null;
         try { position = _guideResumes.Read(id); }
         catch (Exception ex) { Log.Warning(ex, "Could not read the guide resume point"); }
@@ -419,22 +470,54 @@ public sealed partial class ToolbarWindow : Window
             $"{position.Title} · {BilibiliMomentLink.FormatTime(position.Seconds)}");
     }
 
-    private async void SaveGuideResume_Click(object sender, RoutedEventArgs e)
+    private async void SaveGuideResume_Click(object sender, RoutedEventArgs e) =>
+        await SaveGuideResumeAsync(autoSave: false);
+
+    private async void AutoGuideResume_Click(object sender, RoutedEventArgs e)
     {
-        if (_savingGuideResume || GetGuideGame() is not { } game) return;
+        if (_guideAutosave is not null)
+        {
+            StopGuideAutosave();
+            MomentStatusText.Text = "已停止自动记录，保留上一次进度";
+            return;
+        }
+        await SaveGuideResumeAsync(autoSave: true);
+    }
+
+    private async Task SaveGuideResumeAsync(bool autoSave)
+    {
+        if (_savingGuideResume || GetGuideGame() is not { } game || _tabManager.ActiveTab is not { } tab) return;
         var mode = BookmarkGroupingMode;
+        var sourceUrl = tab.Url;
         _savingGuideResume = true;
         SaveGuideResumeButton.IsEnabled = false;
+        AutoGuideResumeButton.IsEnabled = false;
         try
         {
             var position = await _viewModel.ReadGuidePositionAsync();
             if (_allowClose) return;
             if (BookmarkGroupingMode != mode || GetGuideGame()?.Id != game.Id)
                 MomentStatusText.Text = "攻略范围已切换，未修改续播点";
-            else if (position is null)
+            else if (position is null || !ReferenceEquals(tab, _tabManager.ActiveTab) || tab.Url != sourceUrl)
                 MomentStatusText.Text = "请先打开已加载的 B 站攻略视频";
             else if (_guideResumes.Save(game.Id, position))
-                MomentStatusText.Text = $"已为 {game.Name} 保存 {BilibiliMomentLink.FormatTime(position.Seconds)}";
+            {
+                if (autoSave)
+                {
+                    StopGuideAutosave();
+                    _guideAutosave = new GuideAutosaveSession(game.Id, mode, tab, sourceUrl, position);
+                    tab.PropertyChanged += OnGuideAutosaveTabChanged;
+                    _guideAutosaveTimer.Start();
+                    AutoGuideResumeButton.Content = "停止自动记";
+                }
+                else if (_guideAutosave is { } session && session.GameId == game.Id && session.Mode == mode &&
+                         ReferenceEquals(session.Tab, tab) && session.SourceUrl == sourceUrl)
+                    session.Position = position;
+                else
+                    StopGuideAutosave();
+                var suffix = _guideAutosave is not null ? "，此标签页会自动更新" : "";
+                MomentStatusText.Text = $"已为 {game.Name} 保存 {BilibiliMomentLink.FormatTime(position.Seconds)}{suffix}";
+            }
             else
                 MomentStatusText.Text = "游戏配置已删除，未保存续播点";
         }
@@ -449,6 +532,58 @@ public sealed partial class ToolbarWindow : Window
             if (!_allowClose)
                 RefreshGuideResume(GetGuideGame()?.Id);
         }
+    }
+
+    private async void AutoGuideResume_Tick(DispatcherQueueTimer sender, object args)
+    {
+        if (_allowClose || _savingGuideResume || _guideAutosavePending || _guideAutosave is not { } session) return;
+        if (GetGuideGame()?.Id != session.GameId || BookmarkGroupingMode != session.Mode)
+        {
+            RefreshGuideResume(GetGuideGame()?.Id);
+            return;
+        }
+        if (!_tabManager.Tabs.Contains(session.Tab) || session.Tab.Url != session.SourceUrl)
+        {
+            StopGuideAutosaveAfterNavigation();
+            return;
+        }
+        // Only the active player's API is read. Switching tabs pauses sampling
+        // without enrolling the tab the user just switched to.
+        if (!ReferenceEquals(session.Tab, _tabManager.ActiveTab)) return;
+
+        _guideAutosavePending = true;
+        try
+        {
+            var position = await _viewModel.ReadGuidePositionAsync();
+            if (_allowClose || _savingGuideResume || !ReferenceEquals(_guideAutosave, session) ||
+                GetGuideGame()?.Id != session.GameId || BookmarkGroupingMode != session.Mode ||
+                !ReferenceEquals(session.Tab, _tabManager.ActiveTab) || session.Tab.Url != session.SourceUrl ||
+                position is null || position.Seconds - session.Position.Seconds < 10)
+                return;
+
+            if (_guideResumes.Advance(session.GameId, session.Position, position))
+            {
+                session.Position = position;
+                MomentStatusText.Text = $"已自动记录 {BilibiliMomentLink.FormatTime(position.Seconds)}";
+                ToolTipService.SetToolTip(OpenGuideResumeButton,
+                    $"{position.Title} · {BilibiliMomentLink.FormatTime(position.Seconds)}");
+            }
+            else
+            {
+                StopGuideAutosave();
+                MomentStatusText.Text = "续播点已从别处修改，已停止自动记录";
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not update the automatic guide resume point");
+            if (!_allowClose && ReferenceEquals(_guideAutosave, session))
+            {
+                StopGuideAutosave();
+                MomentStatusText.Text = "自动记录失败，已保留之前的进度";
+            }
+        }
+        finally { _guideAutosavePending = false; }
     }
 
     private void OpenGuideResume_Click(object sender, RoutedEventArgs e)
