@@ -19,6 +19,9 @@ public sealed partial class ToolbarWindow : Window
     private readonly BookmarkService _bookmarkService;
     private readonly GameDetector _gameDetector;
     private readonly GameGuideResumeRepository _guideResumes;
+    private readonly PreferenceRepository _preferences;
+    private const string BookmarkGroupingKey = "toolbar.bookmark_grouping";
+    private string BookmarkGroupingMode => (BookmarkGrouping.SelectedItem as ComboBoxItem)?.Tag as string ?? "game";
     private bool _savingGuideResume;
     private bool _suppressSelectionChanged;
     private bool _allowClose;
@@ -36,7 +39,8 @@ public sealed partial class ToolbarWindow : Window
         TabManager tabManager,
         BookmarkService bookmarkService,
         GameDetector gameDetector,
-        GameGuideResumeRepository guideResumes)
+        GameGuideResumeRepository guideResumes,
+        PreferenceRepository preferences)
     {
         InitializeComponent();
 
@@ -45,6 +49,7 @@ public sealed partial class ToolbarWindow : Window
         _bookmarkService = bookmarkService;
         _gameDetector = gameDetector;
         _guideResumes = guideResumes;
+        _preferences = preferences;
 
         InitializeWindow();
         InitializeTabList();
@@ -52,7 +57,11 @@ public sealed partial class ToolbarWindow : Window
         InitializeBookmarksPanel();
         WireViewModelEvents();
         _gameDetector.GuideGameChanged += OnGuideGameChanged;
-        Closed += (_, _) => _gameDetector.GuideGameChanged -= OnGuideGameChanged;
+        Closed += (_, _) =>
+        {
+            _gameDetector.GuideGameChanged -= OnGuideGameChanged;
+            BookmarkGrouping.SelectionChanged -= BookmarkGrouping_SelectionChanged;
+        };
         // Detection can already have completed before the toolbar was created.
         OnGuideGameChanged();
     }
@@ -194,13 +203,26 @@ public sealed partial class ToolbarWindow : Window
 
     // ── Bookmarks Panel ──────────────────────────────────
 
-    private void InitializeBookmarksPanel() => RefreshBookmarksPanel();
+    private void InitializeBookmarksPanel()
+    {
+        try
+        {
+            var saved = _preferences.Read(BookmarkGroupingKey);
+            var item = BookmarkGrouping.Items.OfType<ComboBoxItem>().FirstOrDefault(x => x.Tag as string == saved);
+            if (item is not null) BookmarkGrouping.SelectedItem = item;
+        }
+        catch (Exception ex) { Log.Warning(ex, "Could not restore the bookmark grouping"); }
+
+        // Attach after restoring the selection so startup does not write it back.
+        BookmarkGrouping.SelectionChanged += BookmarkGrouping_SelectionChanged;
+        RefreshBookmarksPanel();
+    }
 
     private void OnGuideGameChanged()
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_allowClose && BookmarkGrouping.SelectedIndex == 2) RefreshBookmarksPanel();
+            if (!_allowClose && BookmarkGroupingMode == "follow-game") RefreshBookmarksPanel();
         });
     }
 
@@ -210,7 +232,7 @@ public sealed partial class ToolbarWindow : Window
             ? _bookmarkService.GetAll()
             : _bookmarkService.Search(_viewModel.BookmarkSearchText);
 
-        var followGame = BookmarkGrouping.SelectedIndex == 2;
+        var followGame = BookmarkGroupingMode == "follow-game";
         var guideGame = followGame ? _gameDetector.CurrentGuideGame : null;
         GuideGameStatusText.Visibility = followGame ? Visibility.Visible : Visibility.Collapsed;
         GuideGameStatusText.Text = guideGame is not null
@@ -247,7 +269,7 @@ public sealed partial class ToolbarWindow : Window
             }
             _bookmarkRootNodes.Add(searchFolder);
         }
-        else if (BookmarkGrouping.SelectedIndex != 1)
+        else if (BookmarkGroupingMode != "folder")
         {
             var gameNodes = new Dictionary<int, BookmarkTreeNode>();
             foreach (var game in _bookmarkService.GetAllGames())
@@ -366,7 +388,7 @@ public sealed partial class ToolbarWindow : Window
         {
             _savingGuideResume = false;
             if (!_allowClose)
-                RefreshGuideResume(BookmarkGrouping.SelectedIndex == 2 ? _gameDetector.BookmarkGameConfigId : null);
+                RefreshGuideResume(BookmarkGroupingMode == "follow-game" ? _gameDetector.BookmarkGameConfigId : null);
         }
     }
 
@@ -413,7 +435,10 @@ public sealed partial class ToolbarWindow : Window
 
     private void BookmarkGrouping_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_viewModel != null) RefreshBookmarksPanel();
+        if (_allowClose || BookmarkGrouping.SelectedItem is not ComboBoxItem { Tag: string mode }) return;
+        try { _preferences.Save(BookmarkGroupingKey, mode); }
+        catch (Exception ex) { Log.Warning(ex, "Could not save the bookmark grouping"); }
+        RefreshBookmarksPanel();
     }
 
     private void BookmarksTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)

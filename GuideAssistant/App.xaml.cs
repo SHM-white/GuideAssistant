@@ -63,6 +63,7 @@ namespace GuideAssistant
             services.AddSingleton<GameGuideResumeRepository>();
             services.AddSingleton<HotkeyRepository>();
             services.AddSingleton<WindowStateRepository>();
+            services.AddSingleton<PreferenceRepository>();
 
             // Services
             services.AddSingleton<TabManager>();
