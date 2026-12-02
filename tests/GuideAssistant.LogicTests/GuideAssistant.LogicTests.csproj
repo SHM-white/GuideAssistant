@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../GuideAssistant/Services/BookmarkTabReuse.cs" Link="BookmarkTabReuse.cs" />
     <Compile Include="../../GuideAssistant/Services/HotkeyPressTracker.cs" Link="HotkeyPressTracker.cs" />
     <Compile Include="../../GuideAssistant/Services/DirectionWords.cs" Link="DirectionWords.cs" />
     <Compile Include="../../GuideAssistant/Services/DirectionService.cs" Link="DirectionService.cs" />

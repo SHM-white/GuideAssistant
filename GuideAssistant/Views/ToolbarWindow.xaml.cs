@@ -320,12 +320,15 @@ public sealed partial class ToolbarWindow : Window
     private void BookmarksTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
         if (args.InvokedItem is BookmarkTreeNode { Bookmark: not null } node)
-        {
-            var bookmark = node.Bookmark;
-            var tab = _tabManager.AddTab(bookmark.Url);
-            _viewModel.SelectTabCommand.Execute(tab);
-            NavBarControl.SetUrl(bookmark.Url);
-        }
+            OpenBookmark(node.Bookmark);
+    }
+
+    private void OpenBookmark(Bookmark bookmark, bool forceNew = false)
+    {
+        var tab = (forceNew ? null : BookmarkTabReuse.Find(_tabManager.Tabs, _tabManager.ActiveTab,
+            bookmark.Url, candidate => candidate.Url)) ?? _tabManager.AddTab(bookmark.Url);
+        _viewModel.SelectTabCommand.Execute(tab);
+        NavBarControl.SetUrl(tab.Url);
     }
 
     // ── Folder & Context Menu ──────────────────────────
@@ -408,6 +411,11 @@ public sealed partial class ToolbarWindow : Window
     private void ShowBookmarkMenu(BookmarkTreeNode bookmarkNode, FrameworkElement target, Windows.Foundation.Point offset)
     {
         var menu = new MenuFlyout();
+        var openNewItem = new MenuFlyoutItem { Text = "在新标签页打开" };
+        openNewItem.Click += (s, args) => OpenBookmark(bookmarkNode.Bookmark!, forceNew: true);
+        menu.Items.Add(openNewItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+
         var editItem = new MenuFlyoutItem { Text = "编辑收藏" };
         editItem.Click += async (s, args) => await EditBookmarkAsync(bookmarkNode.Bookmark!);
         menu.Items.Add(editItem);
