@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using Microsoft.Data.Sqlite;
 using Serilog;
@@ -7,14 +8,18 @@ namespace GuideAssistant.Data;
 public class Database
 {
     private readonly string _connectionString;
+    public string BackupDirectory { get; }
 
     public Database()
     {
-        var dbPath = System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GuideAssistant", "data.db");
-        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dbPath)!);
-        _connectionString = $"Data Source={dbPath}";
+        var dataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GuideAssistant");
+        Directory.CreateDirectory(dataDirectory);
+        BackupDirectory = Path.Combine(dataDirectory, "backups");
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(dataDirectory, "data.db")
+        }.ToString();
     }
 
     public SqliteConnection CreateConnection()
@@ -22,6 +27,37 @@ public class Database
         var conn = new SqliteConnection(_connectionString);
         conn.Open();
         return conn;
+    }
+
+    public string CreateBackup()
+    {
+        Directory.CreateDirectory(BackupDirectory);
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var backupPath = Path.Combine(BackupDirectory, $"GuideAssistant-{stamp}-{suffix}.db");
+        var temporaryPath = backupPath + ".partial";
+        try
+        {
+            using (var source = CreateConnection())
+            using (var backup = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = temporaryPath,
+                Pooling = false
+            }.ToString()))
+            {
+                backup.Open();
+                // SQLite copies a consistent snapshot even while the app is running.
+                source.BackupDatabase(backup);
+            }
+            File.Move(temporaryPath, backupPath, overwrite: false);
+            return backupPath;
+        }
+        catch
+        {
+            try { File.Delete(temporaryPath); }
+            catch (Exception ex) { Log.Warning(ex, "Could not remove the unfinished database backup"); }
+            throw;
+        }
     }
 
     public void Initialize()

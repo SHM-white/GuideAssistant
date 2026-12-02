@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using CommunityToolkit.Mvvm.Messaging;
 using GuideAssistant.Services;
 using GuideAssistant.Data;
@@ -20,6 +22,8 @@ public sealed partial class SettingsWindow : Window
     private bool _refreshingScopes;
     private readonly GameDetector _gameDetector;
     private readonly AudioCaptureService _audioCapture;
+    private readonly Database _database;
+    private bool _closed;
     private readonly GameConfigPage _gamesPage;
 
     public SettingsWindow(SettingsViewModel viewModel)
@@ -29,6 +33,7 @@ public sealed partial class SettingsWindow : Window
         _viewModel = viewModel;
         _gameDetector = App.Services.GetRequiredService<GameDetector>();
         _audioCapture = App.Services.GetRequiredService<AudioCaptureService>();
+        _database = App.Services.GetRequiredService<Database>();
         _gamesPage = new GameConfigPage(
             App.Services.GetRequiredService<GameRepository>(),
             _gameDetector,
@@ -48,6 +53,7 @@ public sealed partial class SettingsWindow : Window
         // Safety: ensure SuppressAll is cleared when window closes
         Closed += (s, e) =>
         {
+            _closed = true;
             _gamesPage.GamesChanged -= GamesPage_GamesChanged;
             _gamesPage.StopWatchingDetection();
             _viewModel.Dispose();
@@ -82,6 +88,7 @@ public sealed partial class SettingsWindow : Window
             HotkeysPage.Visibility = Visibility.Collapsed;
             GamesPage.Visibility = Visibility.Collapsed;
             DisplayPage.Visibility = Visibility.Collapsed;
+            BackupPage.Visibility = Visibility.Collapsed;
             AboutPage.Visibility = Visibility.Collapsed;
 
             switch (item.Tag?.ToString())
@@ -98,6 +105,10 @@ public sealed partial class SettingsWindow : Window
                 case "display":
                     DisplayPage.Visibility = Visibility.Visible;
                     _viewModel.SelectPageCommand.Execute("display");
+                    break;
+                case "backup":
+                    BackupPage.Visibility = Visibility.Visible;
+                    _viewModel.SelectPageCommand.Execute("backup");
                     break;
                 case "about":
                     AboutPage.Visibility = Visibility.Visible;
@@ -214,6 +225,45 @@ public sealed partial class SettingsWindow : Window
         {
             _viewModel.ClearHotkeyCommand.Execute(row);
             UpdateHotkeyScopeUi();
+        }
+    }
+
+    private async void CreateBackup_Click(object sender, RoutedEventArgs e)
+    {
+        CreateBackupButton.IsEnabled = false;
+        BackupStatusText.Text = "正在创建备份…";
+        try
+        {
+            var path = await Task.Run(_database.CreateBackup);
+            if (!_closed) BackupStatusText.Text = $"备份已创建：{Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not create the database backup");
+            if (!_closed) BackupStatusText.Text = "备份未创建，请检查磁盘空间和目录权限后重试。";
+        }
+        finally
+        {
+            if (!_closed) CreateBackupButton.IsEnabled = true;
+        }
+    }
+
+    private void OpenBackupFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(_database.BackupDirectory);
+            using var explorer = Process.Start(new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                ArgumentList = { _database.BackupDirectory },
+                UseShellExecute = false
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not open the database backup directory");
+            BackupStatusText.Text = $"无法打开目录，可手动打开：{_database.BackupDirectory}";
         }
     }
 
