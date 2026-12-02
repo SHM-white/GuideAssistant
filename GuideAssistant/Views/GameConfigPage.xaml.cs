@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using GuideAssistant.Data;
+using GuideAssistant.Helpers;
 using GuideAssistant.Models;
 using GuideAssistant.Services;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -71,17 +74,6 @@ public sealed partial class GameConfigPage : Page
         GamesChanged?.Invoke();
     }
 
-    private async Task ShowInvalidGameAsync()
-    {
-        await new ContentDialog
-        {
-            Title = "游戏配置不完整",
-            Content = "请填写游戏名称和游戏可执行文件（.exe）的完整路径。",
-            CloseButtonText = "知道了",
-            XamlRoot = this.XamlRoot
-        }.ShowAsync();
-    }
-
     private void LoadGames()
     {
         GameList.ItemsSource = _repo.GetAll();
@@ -89,84 +81,123 @@ public sealed partial class GameConfigPage : Page
 
     private async void AddBtn_Click(object sender, RoutedEventArgs e)
     {
-        var nameBox = new TextBox { PlaceholderText = "游戏名称", Margin = new Thickness(0, 0, 0, 8) };
-        var pathBox = new TextBox { PlaceholderText = "游戏 exe 完整路径", Margin = new Thickness(0, 0, 0, 8) };
-        var helperBox = new TextBox { PlaceholderText = "辅助器 exe 路径 (可选)", Margin = new Thickness(0, 0, 0, 8) };
-        var argsBox = new TextBox { PlaceholderText = "启动参数 (可选)" };
-        var autoDetect = new CheckBox { Content = "启用自动检测（快捷键与攻略联动）", IsChecked = true };
-
-        var dialog = new ContentDialog
-        {
-            Title = "添加游戏",
-            Content = new StackPanel
-            {
-                Spacing = 4,
-                Children = { nameBox, pathBox, helperBox, argsBox, autoDetect }
-            },
-            PrimaryButtonText = "添加",
-            CloseButtonText = "取消",
-            XamlRoot = this.XamlRoot
-        };
-
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-        {
-            var path = GameExecutablePath.Normalize(pathBox.Text);
-            if (string.IsNullOrWhiteSpace(nameBox.Text) || path is null)
-            {
-                await ShowInvalidGameAsync();
-                return;
-            }
-            _repo.Add(new GameConfig
-            {
-                GameName = nameBox.Text.Trim(),
-                GamePath = path,
-                HelperPath = helperBox.Text.Trim(),
-                LaunchArgs = argsBox.Text.Trim(),
-                AutoDetect = autoDetect.IsChecked == true
-            });
-            NotifyGameConfigurationsChanged();
-        }
+        if (await ShowGameEditorAsync(null) is not { } game) return;
+        _repo.Add(game);
+        NotifyGameConfigurationsChanged();
     }
 
     private async void EditBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (GameList.SelectedItem is not GameConfig config) return;
+        if (GameList.SelectedItem is not GameConfig existing) return;
+        if (await ShowGameEditorAsync(existing) is not { } game) return;
+        _repo.Update(game);
+        NotifyGameConfigurationsChanged();
+    }
 
-        var nameBox = new TextBox { Text = config.GameName, Margin = new Thickness(0, 0, 0, 8) };
-        var pathBox = new TextBox { Text = config.GamePath, Margin = new Thickness(0, 0, 0, 8) };
-        var helperBox = new TextBox { Text = config.HelperPath ?? "", Margin = new Thickness(0, 0, 0, 8) };
-        var argsBox = new TextBox { Text = config.LaunchArgs ?? "" };
-        var autoDetect = new CheckBox { Content = "启用自动检测（快捷键与攻略联动）", IsChecked = config.AutoDetect };
+    private async Task<GameConfig?> ShowGameEditorAsync(GameConfig? existing)
+    {
+        const int captureDelay = 5;
+        var nameBox = new TextBox { Header = "游戏名称", Text = existing?.GameName ?? "" };
+        var pathBox = new TextBox { Header = "游戏 EXE 完整路径", Text = existing?.GamePath ?? "" };
+        var captureButton = new Button { Content = $"从前台获取 EXE（{captureDelay} 秒）" };
+        var captureHint = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        var helperBox = new TextBox { Header = "辅助器 EXE 路径（可选）", Text = existing?.HelperPath ?? "" };
+        var argsBox = new TextBox { Header = "启动参数（可选）", Text = existing?.LaunchArgs ?? "" };
+        var autoDetect = new CheckBox
+        {
+            Content = "启用自动检测（快捷键与攻略联动）",
+            IsChecked = existing?.AutoDetect ?? true
+        };
 
         var dialog = new ContentDialog
         {
-            Title = "编辑游戏配置",
-            Content = new StackPanel
+            Title = existing is null ? "添加游戏" : "编辑游戏配置",
+            Content = new ScrollViewer
             {
-                Spacing = 4,
-                Children = { nameBox, pathBox, helperBox, argsBox, autoDetect }
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children = { nameBox, pathBox, captureButton, captureHint, helperBox, argsBox, autoDetect }
+                }
             },
-            PrimaryButtonText = "保存",
+            PrimaryButtonText = existing is null ? "添加" : "保存",
             CloseButtonText = "取消",
             XamlRoot = this.XamlRoot
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(250);
+        timer.IsRepeating = true;
+        var elapsed = new Stopwatch();
+        captureButton.Click += (_, _) =>
         {
-            var path = GameExecutablePath.Normalize(pathBox.Text);
-            if (string.IsNullOrWhiteSpace(nameBox.Text) || path is null)
+            captureButton.IsEnabled = false;
+            pathBox.IsReadOnly = true;
+            dialog.IsPrimaryButtonEnabled = false;
+            captureHint.Text = $"请切到游戏窗口并保持前台，还有 {captureDelay} 秒。";
+            elapsed.Restart();
+            timer.Start();
+        };
+
+        void OnCaptureTick(DispatcherQueueTimer sender, object args)
+        {
+            var remaining = (int)Math.Ceiling(captureDelay - elapsed.Elapsed.TotalSeconds);
+            if (remaining > 0)
             {
-                await ShowInvalidGameAsync();
+                captureHint.Text = $"请切到游戏窗口并保持前台，还有 {remaining} 秒。";
                 return;
             }
-            config.GameName = nameBox.Text.Trim();
-            config.GamePath = path;
-            config.HelperPath = helperBox.Text.Trim();
-            config.LaunchArgs = argsBox.Text.Trim();
-            config.AutoDetect = autoDetect.IsChecked == true;
-            _repo.Update(config);
-            NotifyGameConfigurationsChanged();
+
+            sender.Stop();
+            elapsed.Stop();
+            var hwnd = Win32Helper.GetForegroundWindow();
+            uint pid = 0;
+            if (hwnd != IntPtr.Zero) Win32Helper.GetWindowThreadProcessId(hwnd, out pid);
+            var path = pid != 0 && pid != (uint)Environment.ProcessId
+                ? GameExecutablePath.ReadProcessPath(unchecked((int)pid))
+                : null;
+            if (path is not null && Win32Helper.GetForegroundWindow() == hwnd)
+            {
+                pathBox.Text = path;
+                if (string.IsNullOrWhiteSpace(nameBox.Text)) nameBox.Text = Path.GetFileNameWithoutExtension(path);
+                captureHint.Text = "已填入前台窗口的 EXE。请核对它是游戏本体，不是启动器，再保存。";
+            }
+            else
+            {
+                captureHint.Text = "没能读取前台 EXE。请切到游戏后重试，或手动填写完整路径。";
+            }
+            captureButton.IsEnabled = true;
+            pathBox.IsReadOnly = false;
+            dialog.IsPrimaryButtonEnabled = true;
         }
+
+        string? savedPath = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            savedPath = GameExecutablePath.Normalize(pathBox.Text);
+            if (!string.IsNullOrWhiteSpace(nameBox.Text) && savedPath is not null) return;
+            args.Cancel = true;
+            captureHint.Text = "请填写游戏名称和游戏可执行文件（.exe）的完整路径。";
+        };
+        timer.Tick += OnCaptureTick;
+        ContentDialogResult result;
+        try { result = await dialog.ShowAsync(); }
+        finally
+        {
+            timer.Stop();
+            timer.Tick -= OnCaptureTick;
+        }
+
+        if (result != ContentDialogResult.Primary || savedPath is null) return null;
+        return new GameConfig
+        {
+            Id = existing?.Id ?? 0,
+            GameName = nameBox.Text.Trim(),
+            GamePath = savedPath,
+            HelperPath = helperBox.Text.Trim(),
+            LaunchArgs = argsBox.Text.Trim(),
+            AutoDetect = autoDetect.IsChecked == true
+        };
     }
 
     private async void DeleteBtn_Click(object sender, RoutedEventArgs e)
