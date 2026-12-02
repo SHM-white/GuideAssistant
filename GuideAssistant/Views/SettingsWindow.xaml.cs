@@ -19,6 +19,7 @@ public sealed partial class SettingsWindow : Window
     private int? _lastModifierKey;
     private bool _refreshingScopes;
     private readonly GameDetector _gameDetector;
+    private readonly AudioCaptureService _audioCapture;
     private readonly GameConfigPage _gamesPage;
 
     public SettingsWindow(SettingsViewModel viewModel)
@@ -27,6 +28,7 @@ public sealed partial class SettingsWindow : Window
 
         _viewModel = viewModel;
         _gameDetector = App.Services.GetRequiredService<GameDetector>();
+        _audioCapture = App.Services.GetRequiredService<AudioCaptureService>();
         _gamesPage = new GameConfigPage(
             App.Services.GetRequiredService<GameRepository>(),
             _gameDetector,
@@ -222,6 +224,9 @@ public sealed partial class SettingsWindow : Window
         SubtitleToggle.IsChecked = _viewModel.IsSubtitleEnabled;
         MinimapToggle.IsChecked = _viewModel.IsMiniMapEnabled;
         MinimapFilterToggle.IsChecked = _viewModel.IsMinimapFilterEnabled;
+        LoopbackToggle.IsChecked = _audioCapture.AllowSystemLoopback;
+        LoopbackToggle.Checked += (_, _) => _audioCapture.AllowSystemLoopback = true;
+        LoopbackToggle.Unchecked += (_, _) => _audioCapture.AllowSystemLoopback = false;
 
         SubtitleToggle.Checked += (s, e) => _viewModel.IsSubtitleEnabled = true;
         SubtitleToggle.Unchecked += (s, e) => _viewModel.IsSubtitleEnabled = false;

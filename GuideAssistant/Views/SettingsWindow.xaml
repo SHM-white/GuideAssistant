@@ -75,6 +75,11 @@
                         <CheckBox x:Name="SubtitleToggle" Content="启用字幕覆盖窗口" />
                         <CheckBox x:Name="MinimapToggle" Content="启用小地图覆盖窗口" />
                         <CheckBox x:Name="MinimapFilterToggle" Content="小地图文字过滤（仅当出现地图关键词时显示方向）" />
+                        <StackPanel Spacing="4">
+                            <CheckBox x:Name="LoopbackToggle" Content="本次运行允许采集系统播放声音作为字幕后备" />
+                            <TextBlock Text="默认仅尝试采集攻略网页音频。允许后，网页拿不到声音时也可能识别到游戏、语音聊天等其他应用。开启后下次载入视频时生效，取消勾选会停止系统采集。"
+                                       TextWrapping="Wrap" FontSize="12" Opacity="0.75" />
+                        </StackPanel>
                         <TextBlock Text="透明度" FontSize="14" Margin="0,8,0,0" />
                         <Slider x:Name="OpacitySlider" Minimum="0.2" Maximum="1.0"
                         StepFrequency="0.05" Width="200" HorizontalAlignment="Left" />

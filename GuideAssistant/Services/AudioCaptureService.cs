@@ -19,6 +19,7 @@ public sealed class AudioCaptureService : IAudioCaptureService, IDisposable
     private readonly object _gate = new();
     private CaptureMode _activeMode = CaptureMode.None;
     private bool _isRunning;
+    private bool _allowSystemLoopback;
     private bool _disposed;
     private TaskCompletionSource<bool>? _probeTcs;
     private WasapiLoopbackCapture? _loopback;
@@ -27,9 +28,36 @@ public sealed class AudioCaptureService : IAudioCaptureService, IDisposable
     public event Action<byte[]>? AudioDataAvailable;
     public CaptureMode ActiveMode { get { lock (_gate) return _activeMode; } }
 
+    public bool AllowSystemLoopback
+    {
+        get { lock (_gate) return _allowSystemLoopback; }
+        set
+        {
+            WasapiLoopbackCapture? captureToStop = null;
+            lock (_gate)
+            {
+                if (_disposed || value == _allowSystemLoopback) return;
+                _allowSystemLoopback = value;
+                if (!value && _activeMode == CaptureMode.SystemLoopback)
+                {
+                    captureToStop = _loopback;
+                    _loopback = null;
+                    _converter = null;
+                    _activeMode = CaptureMode.None;
+                }
+            }
+            if (captureToStop is not null)
+            {
+                StopAndDisposeLoopback(captureToStop);
+                Log.Information("AudioCapture: system loopback disabled by user");
+            }
+        }
+    }
+
     public async Task StartAsync()
     {
         TaskCompletionSource<bool> probe;
+        bool allowLoopbackAtStart;
         lock (_gate)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(AudioCaptureService));
@@ -37,6 +65,7 @@ public sealed class AudioCaptureService : IAudioCaptureService, IDisposable
             _isRunning = true;
             _activeMode = CaptureMode.None;
             _probeTcs = probe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            allowLoopbackAtStart = _allowSystemLoopback;
         }
 
         try
@@ -48,50 +77,39 @@ public sealed class AudioCaptureService : IAudioCaptureService, IDisposable
                 return;
             }
 
-            WasapiLoopbackCapture? capture = null;
+            WasapiLoopbackCapture? failedCapture = null;
             lock (_gate)
             {
-                if (_isRunning && !_disposed && _activeMode == CaptureMode.None)
+                if (!_isRunning || _disposed || !ReferenceEquals(_probeTcs, probe) || _activeMode != CaptureMode.None)
+                    return;
+                if (!allowLoopbackAtStart || !_allowSystemLoopback)
                 {
-                    try
-                    {
-                        // WASAPI provides the device's actual mix format (often float/stereo/48k).
-                        capture = new WasapiLoopbackCapture();
-                        _converter = new LoopbackPcmConverter(capture.WaveFormat);
-                        capture.DataAvailable += OnLoopbackDataAvailable;
-                        capture.RecordingStopped += OnLoopbackRecordingStopped;
-                        _loopback = capture;
-                        _activeMode = CaptureMode.SystemLoopback;
-                    }
-                    catch (Exception ex)
-                    {
-                        capture?.Dispose();
-                        capture = null;
-                        _converter = null;
-                        Log.Warning(ex, "AudioCapture: system loopback is unsupported");
-                    }
+                    Log.Information("AudioCapture: no WebView2 audio; system loopback is disabled");
+                    return;
                 }
-            }
 
-            if (capture is not null)
-            {
                 try
                 {
-                    capture.StartRecording();
+                    // Start under the same gate as the permission toggle; a
+                    // revoked fallback must not start after the checkbox is cleared.
+                    _loopback = new WasapiLoopbackCapture();
+                    _converter = new LoopbackPcmConverter(_loopback.WaveFormat);
+                    _loopback.DataAvailable += OnLoopbackDataAvailable;
+                    _loopback.RecordingStopped += OnLoopbackRecordingStopped;
+                    _activeMode = CaptureMode.SystemLoopback;
+                    _loopback.StartRecording();
                     Log.Information("AudioCapture: SystemLoopback mode active");
                 }
                 catch (Exception ex)
                 {
-                    Log.Error(ex, "AudioCapture: failed to initialize or start system loopback recording");
-                    lock (_gate)
-                    {
-                        if (ReferenceEquals(_loopback, capture)) { _loopback = null; _converter = null; }
-                        if (_activeMode == CaptureMode.SystemLoopback) _activeMode = CaptureMode.None;
-                    }
-
-                    StopAndDisposeLoopback(capture);
+                    failedCapture = _loopback;
+                    _loopback = null;
+                    _converter = null;
+                    _activeMode = CaptureMode.None;
+                    Log.Warning(ex, "AudioCapture: system loopback could not start");
                 }
             }
+            if (failedCapture is not null) StopAndDisposeLoopback(failedCapture);
         }
         finally
         {
@@ -181,7 +199,9 @@ public sealed class AudioCaptureService : IAudioCaptureService, IDisposable
         if (e.Exception is not null) Log.Error(e.Exception, "AudioCapture: system loopback recording stopped with an error");
         lock (_gate)
         {
-            if (ReferenceEquals(sender, _loopback)) { _loopback = null; _converter = null; }
+            if (!ReferenceEquals(sender, _loopback)) return;
+            _loopback = null;
+            _converter = null;
             if (_activeMode == CaptureMode.SystemLoopback) _activeMode = CaptureMode.None;
         }
     }
