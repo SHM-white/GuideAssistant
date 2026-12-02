@@ -10,7 +10,15 @@ public class GameDetector : IDisposable
 {
     private readonly GameRepository _repo;
     private readonly ProcessLauncher _launcher;
+    private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ForegroundDebounce = TimeSpan.FromMilliseconds(55);
+    private const uint EventSystemForeground = 0x0003;
+    private const uint WinEventOutOfContext = 0x0000;
+
     private Timer? _timer;
+    private Timer? _foregroundTimer;
+    private IntPtr _foregroundHook;
+    private readonly WinEventProc _foregroundProc;
     private readonly Dictionary<int, GameConfig> _activeGames = new();
     private readonly object _stateGate = new();
     private List<GameConfig> _configs = new();
@@ -52,6 +60,7 @@ public class GameDetector : IDisposable
     {
         _repo = repo;
         _launcher = launcher;
+        _foregroundProc = OnForegroundEvent;
     }
 
     public void Start()
@@ -61,8 +70,15 @@ public class GameDetector : IDisposable
             if (_isRunning) return;
             ReloadConfigs();
             _isRunning = true;
-            _timer = new Timer(CheckForeground, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
-            Log.Information("GameDetector started, monitoring {Count} games", _configs.Count);
+            _foregroundTimer = new Timer(CheckForeground);
+            _timer = new Timer(CheckForeground, null, TimeSpan.Zero, ScanInterval);
+
+            // Start/Stop are called by the main window on its dispatcher thread.
+            // Keep the delegate rooted while Windows owns the hook.
+            _foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground,
+                IntPtr.Zero, _foregroundProc, 0, 0, WinEventOutOfContext);
+            Log.Information("GameDetector monitoring {Count} games; foreground notifications: {Enabled}",
+                _configs.Count, _foregroundHook != IntPtr.Zero);
         }
     }
 
@@ -71,6 +87,12 @@ public class GameDetector : IDisposable
         lock (_stateGate)
         {
             _isRunning = false;
+            if (_foregroundHook != IntPtr.Zero)
+            {
+                UnhookWinEvent(_foregroundHook);
+                _foregroundHook = IntPtr.Zero;
+            }
+            Interlocked.Exchange(ref _foregroundTimer, null)?.Dispose();
             _timer?.Dispose();
             _timer = null;
             _launcher.StopAll();
@@ -88,6 +110,21 @@ public class GameDetector : IDisposable
     public void ReloadConfigs()
     {
         Volatile.Write(ref _configs, _repo.GetAll());
+        ScheduleForegroundScan(TimeSpan.Zero);
+    }
+
+    private void OnForegroundEvent(IntPtr hook, uint eventType, IntPtr window, int objectId,
+        int childId, uint eventThread, uint eventTime)
+    {
+        // Re-read the actual foreground after brief transient windows, such
+        // as the task switcher; no process or database work on the UI thread.
+        ScheduleForegroundScan(ForegroundDebounce);
+    }
+
+    private void ScheduleForegroundScan(TimeSpan delay)
+    {
+        try { Volatile.Read(ref _foregroundTimer)?.Change(delay, Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) { /* Window is shutting down. */ }
     }
 
     private void CheckForeground(object? state)
@@ -97,11 +134,6 @@ public class GameDetector : IDisposable
         try
         {
             if (!_isRunning) return;
-            // Loss of foreground focus is not a game exit.
-            var hwnd = GetForegroundWindow();
-            uint foregroundPid = 0;
-            if (hwnd != IntPtr.Zero) GetWindowThreadProcessId(hwnd, out foregroundPid);
-
             var paths = new Dictionary<string, GameConfig>(StringComparer.OrdinalIgnoreCase);
             foreach (var config in Volatile.Read(ref _configs).OrderBy(c => c.Id))
             {
@@ -109,7 +141,7 @@ public class GameDetector : IDisposable
                     paths.TryAdd(path, config);
             }
 
-            GameConfig? focusedGame = null;
+            var gamesByProcessId = new Dictionary<uint, GameConfig>();
             var runningGames = new Dictionary<int, GameConfig>();
             foreach (var name in paths.Keys.Select(Path.GetFileNameWithoutExtension)
                          .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
@@ -124,7 +156,7 @@ public class GameDetector : IDisposable
                             var path = GameExecutablePath.ReadProcessPath(process.Id);
                             if (path is null || !paths.TryGetValue(path, out var config)) continue;
                             runningGames[config.Id] = config;
-                            if ((uint)process.Id == foregroundPid) focusedGame = config;
+                            gamesByProcessId[(uint)process.Id] = config;
                         }
                     }
                 }
@@ -149,6 +181,12 @@ public class GameDetector : IDisposable
                 Log.Information("Game process started: {Game}", config.GameName);
             }
 
+            // Read the window after the scan so a late Alt+Tab wins. Leaving
+            // a foreground window does not mean the game process has exited.
+            var hwnd = GetForegroundWindow();
+            uint foregroundPid = 0;
+            if (hwnd != IntPtr.Zero) GetWindowThreadProcessId(hwnd, out foregroundPid);
+            gamesByProcessId.TryGetValue(foregroundPid, out var focusedGame);
             CurrentForegroundGameName = focusedGame?.GameName;
             PublishGuideGame(GameGuideScope.Resolve(focusedGame, CurrentGuideGame, runningGames));
             if (_foregroundGameConfigId != focusedGame?.Id)
@@ -166,6 +204,18 @@ public class GameDetector : IDisposable
             Monitor.Exit(_stateGate);
         }
     }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr window, int objectId,
+        int childId, uint eventThread, uint eventTime);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module,
+        WinEventProc callback, uint processId, uint threadId, uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWinEvent(IntPtr hook);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
