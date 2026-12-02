@@ -152,7 +152,10 @@
                               SelectionChanged="BookmarkGrouping_SelectionChanged">
                         <ComboBoxItem Content="按游戏分组" />
                         <ComboBoxItem Content="按文件夹分组" />
+                        <ComboBoxItem Content="跟随当前游戏" />
                     </ComboBox>
+                    <TextBlock x:Name="GuideGameStatusText" Visibility="Collapsed"
+                               FontSize="11" Opacity="0.8" TextWrapping="Wrap" />
                     <TextBlock x:Name="MomentStatusText"
                                FontSize="11" Opacity="0.65" TextWrapping="Wrap" />
                 </StackPanel>

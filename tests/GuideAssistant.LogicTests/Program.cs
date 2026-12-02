@@ -1,5 +1,7 @@
 using GuideAssistant.Services;
 
+GameGuideScopeTests.Run();
+
 static void Expect(bool actual, bool expected, string description)
 {
     if (actual != expected)

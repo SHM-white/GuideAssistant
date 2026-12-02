@@ -13,5 +13,8 @@
     <Compile Include="../../GuideAssistant/Services/HotkeyProfileMerger.cs" Link="HotkeyProfileMerger.cs" />
     <Compile Include="../../GuideAssistant/Models/HotkeyProfile.cs" Link="HotkeyProfile.cs" />
     <Compile Include="../../GuideAssistant/Services/NavigationInput.cs" Link="NavigationInput.cs" />
+    <Compile Include="../../GuideAssistant/Models/Bookmark.cs" Link="Bookmark.cs" />
+    <Compile Include="../../GuideAssistant/Models/GameConfig.cs" Link="GameConfig.cs" />
+    <Compile Include="../../GuideAssistant/Services/GameGuideScope.cs" Link="GameGuideScope.cs" />
   </ItemGroup>
 </Project>

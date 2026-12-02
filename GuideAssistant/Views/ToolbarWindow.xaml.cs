@@ -46,6 +46,10 @@ public sealed partial class ToolbarWindow : Window
         InitializeNavBar();
         InitializeBookmarksPanel();
         WireViewModelEvents();
+        _gameDetector.GuideGameChanged += OnGuideGameChanged;
+        Closed += (_, _) => _gameDetector.GuideGameChanged -= OnGuideGameChanged;
+        // Detection can already have completed before the toolbar was created.
+        OnGuideGameChanged();
     }
 
     private void InitializeWindow()
@@ -187,16 +191,43 @@ public sealed partial class ToolbarWindow : Window
 
     private void InitializeBookmarksPanel() => RefreshBookmarksPanel();
 
+    private void OnGuideGameChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_allowClose && BookmarkGrouping.SelectedIndex == 2) RefreshBookmarksPanel();
+        });
+    }
+
     private void RefreshBookmarksPanel()
     {
         var allBookmarks = string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText)
             ? _bookmarkService.GetAll()
             : _bookmarkService.Search(_viewModel.BookmarkSearchText);
 
-        var folders = _bookmarkService.GetAllFolders();
+        var followGame = BookmarkGrouping.SelectedIndex == 2;
+        var guideGame = followGame ? _gameDetector.CurrentGuideGame : null;
+        GuideGameStatusText.Visibility = followGame ? Visibility.Visible : Visibility.Collapsed;
+        GuideGameStatusText.Text = guideGame is not null
+            ? $"正在跟随：{guideGame.GameName}"
+            : "未检测到运行中的已配置游戏，显示全部收藏";
+        allBookmarks = GameGuideScope.Filter(allBookmarks, guideGame?.Id);
         _bookmarkRootNodes = new ObservableCollection<BookmarkTreeNode>();
 
-        if (!string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText))
+        if (guideGame is not null)
+        {
+            var scope = new BookmarkTreeNode
+            {
+                IconGlyph = "\uE7FC",
+                Label = string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText)
+                    ? $"{guideGame.GameName}攻略 ({allBookmarks.Count})"
+                    : $"{guideGame.GameName}内搜索 ({allBookmarks.Count})",
+                IsFolder = true
+            };
+            foreach (var bookmark in allBookmarks) scope.Children.Add(CreateBookmarkNode(bookmark));
+            _bookmarkRootNodes.Add(scope);
+        }
+        else if (!string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText))
         {
             var searchFolder = new BookmarkTreeNode
             {
@@ -210,7 +241,7 @@ public sealed partial class ToolbarWindow : Window
             }
             _bookmarkRootNodes.Add(searchFolder);
         }
-        else if (BookmarkGrouping.SelectedIndex == 0)
+        else if (BookmarkGrouping.SelectedIndex != 1)
         {
             var gameNodes = new Dictionary<int, BookmarkTreeNode>();
             foreach (var game in _bookmarkService.GetAllGames())
@@ -248,7 +279,7 @@ public sealed partial class ToolbarWindow : Window
         {
             // Build folder nodes (including empty folders)
             var folderNodes = new Dictionary<int, BookmarkTreeNode>();
-            foreach (var f in folders)
+            foreach (var f in _bookmarkService.GetAllFolders())
             {
                 var node = new BookmarkTreeNode
                 {

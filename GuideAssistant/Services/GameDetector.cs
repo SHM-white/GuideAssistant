@@ -25,7 +25,18 @@ public class GameDetector : IDisposable
 
     // Retain the last foreground game while it is running, including when the
     // user gives the toolbar focus to save a bookmark. Hotkeys still use focus.
-    public int? BookmarkGameConfigId => Volatile.Read(ref _bookmarkGame)?.Id;
+    public GameConfig? CurrentGuideGame => Volatile.Read(ref _bookmarkGame);
+    public int? BookmarkGameConfigId => CurrentGuideGame?.Id;
+
+    // Can arrive on the scanner's timer; UI subscribers dispatch to their window.
+    public event Action? GuideGameChanged;
+
+    private void PublishGuideGame(GameConfig? game)
+    {
+        var previous = Interlocked.Exchange(ref _bookmarkGame, game);
+        if (previous?.Id != game?.Id || previous?.GameName != game?.GameName)
+            GuideGameChanged?.Invoke();
+    }
 
     /// <summary>
     /// Raised on the process scanner's background timer. Subscribers owning
@@ -62,7 +73,7 @@ public class GameDetector : IDisposable
         _activeGames.Clear();
         CurrentForegroundGameName = null;
         _foregroundGameConfigId = null;
-        Volatile.Write(ref _bookmarkGame, null);
+        PublishGuideGame(null);
     }
 
     public void ReloadConfigs()
@@ -81,7 +92,7 @@ public class GameDetector : IDisposable
             if (hwnd != IntPtr.Zero) GetWindowThreadProcessId(hwnd, out foregroundPid);
             var foregroundProcess = foregroundPid == 0 ? "" : GetProcessName((int)foregroundPid);
             GameConfig? focusedGame = null;
-            var runningGameIds = new HashSet<int>();
+            var runningGames = new Dictionary<int, GameConfig>();
 
             foreach (var config in _configs)
             {
@@ -102,7 +113,7 @@ public class GameDetector : IDisposable
                     continue;
                 }
 
-                if (running) runningGameIds.Add(config.Id);
+                if (running) runningGames[config.Id] = config;
                 if (running && _activeGames.Add(config.GameName))
                 {
                     _launcher.LaunchHelper(config);
@@ -120,9 +131,7 @@ public class GameDetector : IDisposable
                     focusedGame = config;
             }
             CurrentForegroundGameName = focusedGame?.GameName;
-            var bookmarkGame = Volatile.Read(ref _bookmarkGame);
-            Volatile.Write(ref _bookmarkGame, focusedGame ??
-                (bookmarkGame != null && runningGameIds.Contains(bookmarkGame.Id) ? bookmarkGame : null));
+            PublishGuideGame(GameGuideScope.Resolve(focusedGame, CurrentGuideGame, runningGames));
             if (_foregroundGameConfigId != focusedGame?.Id)
             {
                 _foregroundGameConfigId = focusedGame?.Id;
