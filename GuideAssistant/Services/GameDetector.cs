@@ -6,6 +6,12 @@ using Serilog;
 
 namespace GuideAssistant.Services;
 
+public sealed record GameDetectionStatus(int TrackedPathCount, string RunningGameNames,
+    string? ForegroundGameName, string? GuideGameName)
+{
+    public static GameDetectionStatus Empty { get; } = new(0, string.Empty, null, null);
+}
+
 public class GameDetector : IDisposable
 {
     private readonly GameRepository _repo;
@@ -24,10 +30,19 @@ public class GameDetector : IDisposable
     private List<GameConfig> _configs = new();
     private bool _isRunning;
 
-    /// <summary>
-    /// Gets the game name currently in the foreground, or null if no tracked game is active.
-    /// </summary>
-    public string? CurrentForegroundGameName { get; private set; }
+    private GameDetectionStatus _status = GameDetectionStatus.Empty;
+    public GameDetectionStatus Status => Volatile.Read(ref _status);
+    public string? CurrentForegroundGameName => Status.ForegroundGameName;
+
+    // Like the other detector events, UI listeners must dispatch to their window.
+    public event Action? StatusChanged;
+    private void PublishStatus(GameDetectionStatus status)
+    {
+        if (status == Status) return;
+        Volatile.Write(ref _status, status);
+        StatusChanged?.Invoke();
+    }
+
     private GameConfig? _bookmarkGame;
 
     // Retain the last foreground game while it is running, including when the
@@ -97,13 +112,14 @@ public class GameDetector : IDisposable
             _timer = null;
             _launcher.StopAll();
             _activeGames.Clear();
-            CurrentForegroundGameName = null;
+
             if (_foregroundGameConfigId is not null)
             {
                 _foregroundGameConfigId = null;
                 ForegroundGameChanged?.Invoke(null);
             }
             PublishGuideGame(null);
+            PublishStatus(GameDetectionStatus.Empty);
         }
     }
 
@@ -187,13 +203,16 @@ public class GameDetector : IDisposable
             uint foregroundPid = 0;
             if (hwnd != IntPtr.Zero) GetWindowThreadProcessId(hwnd, out foregroundPid);
             gamesByProcessId.TryGetValue(foregroundPid, out var focusedGame);
-            CurrentForegroundGameName = focusedGame?.GameName;
-            PublishGuideGame(GameGuideScope.Resolve(focusedGame, CurrentGuideGame, runningGames));
+            var guideGame = GameGuideScope.Resolve(focusedGame, CurrentGuideGame, runningGames);
+            PublishGuideGame(guideGame);
             if (_foregroundGameConfigId != focusedGame?.Id)
             {
                 _foregroundGameConfigId = focusedGame?.Id;
                 ForegroundGameChanged?.Invoke(focusedGame);
             }
+
+            var runningNames = string.Join("、", runningGames.Values.OrderBy(c => c.Id).Select(c => c.GameName));
+            PublishStatus(new GameDetectionStatus(paths.Count, runningNames, focusedGame?.GameName, guideGame?.GameName));
         }
         catch (Exception ex)
         {

@@ -12,6 +12,7 @@ public sealed partial class GameConfigPage : Page
     private readonly GameDetector _detector;
     private readonly HotkeyConfigManager _hotkeys;
     public event Action? GamesChanged;
+    private bool _watchingDetection;
 
     public GameConfigPage(GameRepository repo, GameDetector detector, HotkeyConfigManager hotkeys)
     {
@@ -20,6 +21,47 @@ public sealed partial class GameConfigPage : Page
         _detector = detector;
         _hotkeys = hotkeys;
         LoadGames();
+        Loaded += (_, _) => StartWatchingDetection();
+        Unloaded += (_, _) => StopWatchingDetection();
+    }
+
+    private void StartWatchingDetection()
+    {
+        if (_watchingDetection) return;
+        _watchingDetection = true;
+        _detector.StatusChanged += OnDetectorStatusChanged;
+        RefreshDetectionStatus();
+    }
+
+    internal void StopWatchingDetection()
+    {
+        if (!_watchingDetection) return;
+        _watchingDetection = false;
+        _detector.StatusChanged -= OnDetectorStatusChanged;
+    }
+
+    private void OnDetectorStatusChanged()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_watchingDetection) RefreshDetectionStatus();
+        });
+    }
+
+    private void RefreshDetectionStatus()
+    {
+        var status = _detector.Status;
+        RunningGamesText.Text = status.TrackedPathCount == 0
+            ? "未监测游戏：请设置完整 EXE 路径并开启自动检测。"
+            : string.IsNullOrEmpty(status.RunningGameNames)
+                ? $"已监测 {status.TrackedPathCount} 个 EXE，未匹配到运行中的游戏。"
+                : $"已识别运行中的游戏：{status.RunningGameNames}";
+        HotkeyStatusText.Text = status.ForegroundGameName is { } foreground
+            ? $"当前快捷键方案：{foreground}（游戏在前台）"
+            : "当前快捷键方案：全局默认";
+        GuideStatusText.Text = status.GuideGameName is { } guide
+            ? $"当前攻略归属：{guide}"
+            : "当前攻略归属：未关联游戏";
     }
 
     private void NotifyGameConfigurationsChanged()
@@ -51,7 +93,7 @@ public sealed partial class GameConfigPage : Page
         var pathBox = new TextBox { PlaceholderText = "游戏 exe 完整路径", Margin = new Thickness(0, 0, 0, 8) };
         var helperBox = new TextBox { PlaceholderText = "辅助器 exe 路径 (可选)", Margin = new Thickness(0, 0, 0, 8) };
         var argsBox = new TextBox { PlaceholderText = "启动参数 (可选)" };
-        var autoDetect = new CheckBox { Content = "检测到游戏时自动应用专属快捷键", IsChecked = true };
+        var autoDetect = new CheckBox { Content = "启用自动检测（快捷键与攻略联动）", IsChecked = true };
 
         var dialog = new ContentDialog
         {
@@ -94,7 +136,7 @@ public sealed partial class GameConfigPage : Page
         var pathBox = new TextBox { Text = config.GamePath, Margin = new Thickness(0, 0, 0, 8) };
         var helperBox = new TextBox { Text = config.HelperPath ?? "", Margin = new Thickness(0, 0, 0, 8) };
         var argsBox = new TextBox { Text = config.LaunchArgs ?? "" };
-        var autoDetect = new CheckBox { Content = "检测到游戏时自动应用专属快捷键", IsChecked = config.AutoDetect };
+        var autoDetect = new CheckBox { Content = "启用自动检测（快捷键与攻略联动）", IsChecked = config.AutoDetect };
 
         var dialog = new ContentDialog
         {

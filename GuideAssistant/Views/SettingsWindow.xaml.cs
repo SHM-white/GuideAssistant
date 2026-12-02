@@ -47,6 +47,7 @@ public sealed partial class SettingsWindow : Window
         Closed += (s, e) =>
         {
             _gamesPage.GamesChanged -= GamesPage_GamesChanged;
+            _gamesPage.StopWatchingDetection();
             _viewModel.Dispose();
         };
     }
@@ -106,7 +107,6 @@ public sealed partial class SettingsWindow : Window
 
     private void GamesPage_GamesChanged()
     {
-        _gameDetector.ReloadConfigs();
         RefreshHotkeyScopeOptions();
     }
 

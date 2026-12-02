@@ -14,7 +14,19 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Text="游戏管理（自动检测与专属快捷键）" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12" />
+        <StackPanel Spacing="8" Margin="0,0,0,12">
+            <TextBlock Text="游戏管理" FontSize="22" FontWeight="SemiBold" />
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="自动检测状态" FontWeight="SemiBold" />
+                    <TextBlock x:Name="RunningGamesText" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="HotkeyStatusText" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="GuideStatusText" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="切回设置时使用全局快捷键；游戏仍运行时，可保留攻略归属。"
+                               TextWrapping="Wrap" FontSize="12" Opacity="0.75" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
 
         <!-- Game list -->
         <ListView x:Name="GameList" Grid.Row="1" SelectionMode="Single">
