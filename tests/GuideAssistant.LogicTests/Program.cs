@@ -82,3 +82,31 @@ DirectionTest("", false, null, null, "empty caption");
 Expect(DirectionService.ParseDirection("正前方") == null, true, "overlay refuses camera-relative headings");
 Expect(DirectionService.ParseDirection("地图左下角")?.angle == 225, true, "overlay uses shared map resolver");
 Console.WriteLine("Direction reference and minimap filtering tests passed.");
+
+static void NavigationTest(string? input, string? expected)
+{
+    var actual = NavigationInput.Resolve(input);
+    if (!string.Equals(actual, expected, StringComparison.Ordinal))
+        throw new Exception($"Navigation for {input}: expected {expected}, got {actual}");
+}
+
+NavigationTest(null, null);
+NavigationTest(" \t\r\n", null);
+NavigationTest(" BV17x411w7KC ", "https://www.bilibili.com/video/BV17x411w7KC");
+NavigationTest("bv17x411w7KC", "https://www.bilibili.com/video/BV17x411w7KC");
+NavigationTest("BV17x41", "https://www.bing.com/search?q=BV17x41");
+NavigationTest("【攻略 v1.2】作者分享\r\nhttps://b23.tv/AbCdEfG。", "https://b23.tv/AbCdEfG");
+NavigationTest("多P攻略 https://www.bilibili.com/video/BV17x411w7KC?p=2&t=135，继续",
+    "https://www.bilibili.com/video/BV17x411w7KC?p=2&t=135");
+NavigationTest("可从 b23.tv/AbCdEfG 打开", "https://b23.tv/AbCdEfG");
+NavigationTest("https://b23.tv/AbCdEfG", "https://b23.tv/AbCdEfG");
+NavigationTest("B站分享 https://b23.tv.other.example/AbCdEfG",
+    "https://www.bing.com/search?q=" + Uri.EscapeDataString("B站分享 https://b23.tv.other.example/AbCdEfG"));
+NavigationTest("版本 v1.2 新手攻略", "https://www.bing.com/search?q=" + Uri.EscapeDataString("版本 v1.2 新手攻略"));
+NavigationTest("guide.example.org/wiki", "https://guide.example.org/wiki");
+NavigationTest("HTTP://guide.example.org/Path", "http://guide.example.org/Path");
+NavigationTest("localhost:5080", "https://localhost:5080/");
+NavigationTest("127.0.0.1:5080/test", "https://127.0.0.1:5080/test");
+NavigationTest("javascript:alert(1)", null);
+NavigationTest("file:///C:/path with spaces/foo.txt", null);
+Console.WriteLine("Toolbar navigation input tests passed.");
