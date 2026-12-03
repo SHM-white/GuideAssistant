@@ -159,7 +159,7 @@ public sealed partial class GameConfigPage : Page
             if (path is not null && Win32Helper.GetForegroundWindow() == hwnd)
             {
                 pathBox.Text = path;
-                if (string.IsNullOrWhiteSpace(nameBox.Text)) nameBox.Text = Path.GetFileNameWithoutExtension(path);
+                if (string.IsNullOrWhiteSpace(nameBox.Text)) nameBox.Text = System.IO.Path.GetFileNameWithoutExtension(path);
                 captureHint.Text = "已填入前台窗口的 EXE。请核对它是游戏本体，不是启动器，再保存。";
             }
             else

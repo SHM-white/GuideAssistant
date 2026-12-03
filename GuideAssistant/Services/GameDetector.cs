@@ -159,7 +159,7 @@ public class GameDetector : IDisposable
 
             var gamesByProcessId = new Dictionary<uint, GameConfig>();
             var runningGames = new Dictionary<int, GameConfig>();
-            foreach (var name in paths.Keys.Select(Path.GetFileNameWithoutExtension)
+            foreach (var name in paths.Keys.Select(System.IO.Path.GetFileNameWithoutExtension)
                          .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 try

@@ -11,15 +11,15 @@ internal static class GameExecutablePath
     internal static string? Normalize(string? value)
     {
         var input = value?.Trim().Trim('"');
-        if (string.IsNullOrEmpty(input) || !Path.IsPathFullyQualified(input)) return null;
+        if (string.IsNullOrEmpty(input) || !System.IO.Path.IsPathFullyQualified(input)) return null;
         try
         {
-            var path = Path.GetFullPath(input);
+            var path = System.IO.Path.GetFullPath(input);
             if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
                 path = @"\\" + path[8..];
             else if (path.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
                 path = path[4..];
-            return string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)
+            return string.Equals(System.IO.Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)
                 ? path
                 : null;
         }

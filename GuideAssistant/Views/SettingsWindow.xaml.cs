@@ -235,7 +235,7 @@ public sealed partial class SettingsWindow : Window
         try
         {
             var path = await Task.Run(_database.CreateBackup);
-            if (!_closed) BackupStatusText.Text = $"备份已创建：{Path.GetFileName(path)}";
+            if (!_closed) BackupStatusText.Text = $"备份已创建：{System.IO.Path.GetFileName(path)}";
         }
         catch (Exception ex)
         {
@@ -255,7 +255,7 @@ public sealed partial class SettingsWindow : Window
             Directory.CreateDirectory(_database.BackupDirectory);
             using var explorer = Process.Start(new ProcessStartInfo
             {
-                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                FileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
                 ArgumentList = { _database.BackupDirectory },
                 UseShellExecute = false
             });

@@ -12,13 +12,13 @@ public class Database
 
     public Database()
     {
-        var dataDirectory = Path.Combine(
+        var dataDirectory = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GuideAssistant");
         Directory.CreateDirectory(dataDirectory);
-        BackupDirectory = Path.Combine(dataDirectory, "backups");
+        BackupDirectory = System.IO.Path.Combine(dataDirectory, "backups");
         _connectionString = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.Combine(dataDirectory, "data.db")
+            DataSource = System.IO.Path.Combine(dataDirectory, "data.db")
         }.ToString();
     }
 
@@ -34,7 +34,7 @@ public class Database
         Directory.CreateDirectory(BackupDirectory);
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        var backupPath = Path.Combine(BackupDirectory, $"GuideAssistant-{stamp}-{suffix}.db");
+        var backupPath = System.IO.Path.Combine(BackupDirectory, $"GuideAssistant-{stamp}-{suffix}.db");
         var temporaryPath = backupPath + ".partial";
         try
         {
