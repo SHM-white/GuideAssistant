@@ -225,7 +225,7 @@ jobs:
             /p:AppxPackageSigningEnabled=true `
             /p:PackageCertificateThumbprint=$env:CERT_THUMBPRINT `
             /p:AppxPackageVersion=$env:MSIX_VERSION `
-            /p:Version=$env:MSIX_VERSION `
+            /p:Version=$($env:RELEASE_TAG.Substring(1).Split('-')[0]) `
             /p:InformationalVersion=$($env:RELEASE_TAG.Substring(1)) `
             /p:AppxPackageDir="$packageRoot\"
 
