@@ -9,6 +9,12 @@ public static class VersionInfo
 {
     public static string GetDisplayVersion()
     {
+        var assembly = typeof(VersionInfo).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion?.Split('+')[0];
+        if (informational?.Contains("-pre-release.", StringComparison.Ordinal) == true)
+            return $"v{informational}（预发布）";
+
         try
         {
             var version = Package.Current.Id.Version;
@@ -23,9 +29,6 @@ public static class VersionInfo
             // Process without package identity.
         }
 
-        var assembly = typeof(VersionInfo).Assembly;
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion?.Split('+')[0];
         if (!string.IsNullOrWhiteSpace(informational))
             return $"v{informational}";
 

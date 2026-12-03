@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing vMAJOR.MINOR.PATCH tag to release'
+        description: 'Existing vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-pre-release.N tag'
         required: true
         type: string
 
@@ -27,60 +27,65 @@ jobs:
   preflight:
     name: Validate release prerequisites
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      msix_version: ${{ steps.version.outputs.msix_version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - name: Check tag and signing Secrets
+      - name: Check signing Secrets
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           HAS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 != '' }}
           HAS_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
-            echo 'Smoke test on master: signed MSIX build only; no Release.'
-          elif [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo '::error::Tag must match vMAJOR.MINOR.PATCH.'
-            exit 1
-          fi
           if [[ "$HAS_CERTIFICATE" != 'true' || "$HAS_PASSWORD" != 'true' ]]; then
             echo '::error::Missing WINDOWS_CERTIFICATE_BASE64 or WINDOWS_CERTIFICATE_PASSWORD. See RELEASE.md.'
             exit 1
           fi
-          # Avoid starting three Windows jobs for an absent release tag.
-          if [[ "$GITHUB_REF_TYPE" != "branch" ]] && ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "::error::Release tag '${RELEASE_TAG}' does not exist."
-            exit 1
-          fi
 
-      - name: Checkout tagged source
+      - name: Checkout workflow source
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           fetch-depth: 0
 
-      - name: Verify released commit and version
+      - name: Verify released commit and resolve package version
+        id: version
         shell: bash
         env:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          SMOKE_ONLY: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin "+refs/heads/master:refs/remotes/origin/master"
+          resolver="$RUNNER_TEMP/verify_release_version.py"
+          cp scripts/verify_release_version.py "$resolver"
+          args=()
+          if [[ "$SMOKE_ONLY" != 'true' ]]; then
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-pre-release\.[0-9]+)?$ ]]; then
+              echo '::error::Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-pre-release.N.'
+              exit 1
+            fi
+            git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+            git checkout --detach "refs/tags/$RELEASE_TAG"
+            args+=(--tag "$RELEASE_TAG")
+          fi
           if ! git merge-base --is-ancestor HEAD refs/remotes/origin/master; then
-            echo "::error::The release tag must reference a commit merged into master."
+            echo '::error::The release tag must reference a commit merged into master.'
             exit 1
           fi
-          if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
-            python scripts/verify_release_version.py
-          else
-            python scripts/verify_release_version.py --tag "$RELEASE_TAG"
-          fi
+          python "$resolver" --root "$GITHUB_WORKSPACE" "${args[@]}" --github-output "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: preflight
     name: Build ${{ matrix.architecture }} MSIX
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      MSIX_VERSION: ${{ needs.preflight.outputs.msix_version }}
     strategy:
       fail-fast: false
       matrix:
@@ -95,61 +100,16 @@ jobs:
             runtimeIdentifier: win-arm64
             appxBundlePlatform: arm64
     steps:
-      - name: Checkout release tag
+      - name: Checkout validated commit
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          ref: ${{ needs.preflight.outputs.commit }}
           fetch-depth: 0
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-
-      - name: Verify tag and derive MSIX version
-        shell: pwsh
-        env:
-          REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          # On master pushes use the project version for filenames, not "master".
-          $tag = $env:REQUESTED_TAG.Trim()
-          if ($env:GITHUB_REF_TYPE -eq 'branch') {
-            $projectFile = Join-Path $env:GITHUB_WORKSPACE 'GuideAssistant\GuideAssistant.csproj'
-            [xml]$projectXml = Get-Content -LiteralPath $projectFile
-            $projectVersion = @($projectXml.Project.PropertyGroup | ForEach-Object { $_.Version } |
-              Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)[0]
-            if ([string]::IsNullOrWhiteSpace($projectVersion)) {
-              throw 'Missing project version for master packaging smoke test.'
-            }
-            $tag = "v$projectVersion"
-            Write-Host "Packaging smoke test for $tag. This run cannot publish a Release."
-          }
-          if ($tag -match '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            $major = [int]$Matches[1]
-            $minor = [int]$Matches[2]
-            $patch = [int]$Matches[3]
-          } else {
-            throw "Tag '$tag' must strictly match vMAJOR.MINOR.PATCH."
-          }
-
-          foreach ($component in @($major, $minor, $patch)) {
-            if ($component -gt 65535) {
-              throw "MSIX version component '$component' exceeds 65535."
-            }
-          }
-
-          if ($env:GITHUB_REF_TYPE -ne 'branch') {
-            git fetch --force --tags origin
-            $null = git rev-parse --verify --quiet "refs/tags/$tag^{commit}"
-            if ($LASTEXITCODE -ne 0) {
-              throw "Tag '$tag' does not exist in this repository."
-            }
-          }
-
-          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "MSIX_VERSION=$major.$minor.$patch.0" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Rewrite runner manifest version
         shell: pwsh
@@ -266,6 +226,7 @@ jobs:
             /p:PackageCertificateThumbprint=$env:CERT_THUMBPRINT `
             /p:AppxPackageVersion=$env:MSIX_VERSION `
             /p:Version=$env:MSIX_VERSION `
+            /p:InformationalVersion=$($env:RELEASE_TAG.Substring(1)) `
             /p:AppxPackageDir="$packageRoot\"
 
           if ($LASTEXITCODE -ne 0) {
@@ -418,38 +379,16 @@ jobs:
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: build
+    needs: [preflight, build]
     # Master smoke runs must never create or change a GitHub Release.
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+      RELEASE_COMMIT: ${{ needs.preflight.outputs.commit }}
     steps:
-      - name: Resolve and validate release tag
-        shell: bash
-        env:
-          REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-
-          tag="${REQUESTED_TAG}"
-          if [[ "${tag}" =~ ^v(0|[1-9][0-9]*)\.([0-9]|[1-9][0-9]*)\.([0-9]|[1-9][0-9]*)$ ]]; then
-            major="${BASH_REMATCH[1]}"
-            minor="${BASH_REMATCH[2]}"
-            patch="${BASH_REMATCH[3]}"
-          else
-            echo "Tag '${tag}' must strictly match vMAJOR.MINOR.PATCH." >&2
-            exit 1
-          fi
-
-          for component in "${major}" "${minor}" "${patch}"; do
-            if (( component > 65535 )); then
-              echo "MSIX version component '${component}' exceeds 65535." >&2
-              exit 1
-            fi
-          done
-
-          echo "RELEASE_TAG=${tag}" >> "${GITHUB_ENV}"
-
       - name: Download package artifacts
         uses: actions/download-artifact@v5
         with:
@@ -498,16 +437,28 @@ jobs:
         run: |
           set -euo pipefail
 
-          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "Reusing existing release ${RELEASE_TAG}."
-          else
-            gh release create "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --generate-notes
+          actual_commit=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq .sha)
+          if [[ "$actual_commit" != "$RELEASE_COMMIT" ]]; then
+            echo '::error::Release tag no longer points to the validated commit.'
+            exit 1
           fi
-
-          gh release upload "${RELEASE_TAG}" \
-            "release-assets/GuideAssistant-${RELEASE_TAG}-x86.zip" \
-            "release-assets/GuideAssistant-${RELEASE_TAG}-x64.zip" \
-            "release-assets/GuideAssistant-${RELEASE_TAG}-ARM64.zip" \
-            "release-assets/SHA256SUMS.txt" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --clobber
+          assets=(
+            "release-assets/GuideAssistant-${RELEASE_TAG}-x86.zip"
+            "release-assets/GuideAssistant-${RELEASE_TAG}-x64.zip"
+            "release-assets/GuideAssistant-${RELEASE_TAG}-ARM64.zip"
+            "release-assets/SHA256SUMS.txt"
+          )
+          if state=$(gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json isPrerelease --jq .isPrerelease 2>/dev/null); then
+            if [[ "$state" != "$PRERELEASE" ]]; then
+              echo '::error::Existing release prerelease flag does not match the tag.'
+              exit 1
+            fi
+            gh release upload "${RELEASE_TAG}" "${assets[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            options=()
+            if [[ "$PRERELEASE" == 'true' ]]; then
+              options+=(--prerelease --latest=false)
+            fi
+            gh release create "${RELEASE_TAG}" "${assets[@]}" --repo "${GITHUB_REPOSITORY}" \
+              --verify-tag --generate-notes "${options[@]}"
+          fi

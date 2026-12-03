@@ -58,7 +58,7 @@ Import-Certificate -FilePath '.\GuideAssistant-signing.cer' -CertStoreLocation C
 
 ## 通过标签发布
 
-标签必须严格使用 `vMAJOR.MINOR.PATCH` 格式，例如 `v1.2.3`。三个数字都必须是非负整数，不能使用多余的前导零，并且每个数字不能超过 `65535`。`v1.2.3` 会生成 MSIX 版本 `1.2.3.0`。
+正式版标签必须严格使用 `vMAJOR.MINOR.PATCH` 格式，例如 `v1.2.3`。三个数字都必须是非负整数，不能使用多余的前导零，并且每个数字不能超过 `65535`。`v1.2.3` 会生成 MSIX 版本 `1.2.3.0`。
 
 先运行 `git status` 检查工作区。如果存在未提交修改，只暂存本次版本应包含的文件并提交，不要使用 `git add .` 把无关文件带入发布版本。随后确认目标提交已推送：
 
@@ -78,6 +78,10 @@ git push origin v1.2.3
 
 推送标签后，`Release MSIX` 会自动运行。构建时会同步设置 MSIX 包版本与程序集版本，“关于”页面会优先读取实际安装包版本，非打包版本则显示程序集版本。工作流会分别构建 `x86`、`x64` 和 `ARM64` 包，并创建或更新对应的 GitHub Release。
 
+## 预发布
+
+标签用 `vMAJOR.MINOR.PATCH-pre-release.N`，例如 `v1.4.0-pre-release.1`，其中 N 从 1 递增。项目和提交的 MSIX 清单仍使用目标正式版版本。工作流为侧载生成一个低于正式包、可逐次升级的数值版本（例如 `1.3.65535.1`），关于页显示预发布标签。GitHub 将其标为 Pre-release，不替代 Latest。可推送标签自动打包，或从 master 手动运行并输入已存在的标签。
+
 ## 手动运行
 
 也可以在 GitHub 仓库中打开 **Actions > Release MSIX > Run workflow**，在 `tag` 输入框中填写要发布的标签，例如 `v1.2.3`，然后运行工作流。
@@ -88,7 +92,7 @@ git push origin v1.2.3
 gh workflow run release-msix.yml -f tag=v1.2.3
 ```
 
-在 Actions 网页点击 **Run workflow** 时，先在分支下拉框选 **master**，再在 `tag` 输入框填写已存在的版本标签。Run workflow **不会自动创建标签**。如果标签还没推送，先执行 `git push origin v1.2.3`。手动运行同样要求标签严格匹配 `vMAJOR.MINOR.PATCH`，并满足每个版本分量不超过 `65535`。
+在 Actions 网页点击 **Run workflow** 时，先在分支下拉框选 **master**，再在 `tag` 输入框填写已存在的版本标签。Run workflow **不会自动创建标签**。如果标签还没推送，先执行 `git push origin v1.2.3`。手动运行接受正式版和预发布标签，遵循上面的格式限制。
 
 ## 下载和安装
 
