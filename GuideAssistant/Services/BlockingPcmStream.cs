@@ -2,10 +2,9 @@ using System.Collections.Generic;
 
 namespace GuideAssistant.Services;
 
-internal sealed class BlockingPcmStream : Stream
+public sealed class BlockingPcmStream : Stream
 {
-    private const int MaxBufferedBytes = 4 * 1024 * 1024;
-
+    private readonly int _maxBufferedBytes;
     private readonly object _gate = new();
     private readonly Queue<Chunk> _chunks = new();
     private Chunk? _current;
@@ -14,6 +13,12 @@ internal sealed class BlockingPcmStream : Stream
     private int _bufferedBytes;
 
     private sealed record Chunk(byte[] Data, int Offset, int Count);
+
+    public BlockingPcmStream(int maxBufferedBytes = 4 * 1024 * 1024)
+    {
+        if (maxBufferedBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maxBufferedBytes));
+        _maxBufferedBytes = maxBufferedBytes;
+    }
 
     public void Append(byte[] pcmData)
     {
@@ -24,7 +29,7 @@ internal sealed class BlockingPcmStream : Stream
 
         lock (_gate)
         {
-            while (!_disposed && !_completed && _bufferedBytes + copy.Length > MaxBufferedBytes)
+            while (!_disposed && !_completed && _bufferedBytes > 0 && _bufferedBytes + copy.Length > _maxBufferedBytes)
             {
                 Monitor.Wait(_gate);
             }

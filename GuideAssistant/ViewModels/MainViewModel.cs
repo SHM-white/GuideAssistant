@@ -19,6 +19,7 @@ public partial class MainViewModel : ObservableObject
     private readonly DirectionService _directionService;
     private readonly HotkeyConfigManager _hotkeyConfigManager;
     private readonly WindowStateRepository _windowStateRepo;
+    private readonly SettingsService _settings;
 
     private double _opacity = 0.9;
     private string _currentUrl = "https://www.bilibili.com";
@@ -30,7 +31,15 @@ public partial class MainViewModel : ObservableObject
     private bool _isVisible = true;
     private bool _isCurrentUrlBookmarked;
 
-    public double Opacity { get => _opacity; set => SetProperty(ref _opacity, value); }
+    public double Opacity
+    {
+        get => _opacity;
+        set
+        {
+            if (!double.IsFinite(value)) return;
+            if (SetProperty(ref _opacity, Math.Clamp(value, 0.1, 1.0))) _settings.SetOpacity(_opacity);
+        }
+    }
     public string CurrentUrl { get => _currentUrl; set => SetProperty(ref _currentUrl, value); }
     public string CurrentTitle { get => _currentTitle; set => SetProperty(ref _currentTitle, value); }
     public bool IsLoading { get => _isLoading; set => SetProperty(ref _isLoading, value); }
@@ -38,13 +47,24 @@ public partial class MainViewModel : ObservableObject
     public bool IsSubtitleEnabled
     {
         get => _isSubtitleEnabled;
-        set { if (SetProperty(ref _isSubtitleEnabled, value)) { WeakReferenceMessenger.Default.Send(new OverlayToggleMessage("subtitle", value)); WeakReferenceMessenger.Default.Send(new SubtitleSyncMessage(value)); } }
+        set
+        {
+            if (!SetProperty(ref _isSubtitleEnabled, value)) return;
+            _settings.Set("display.subtitle", value);
+            WeakReferenceMessenger.Default.Send(new OverlayToggleMessage("subtitle", value));
+            WeakReferenceMessenger.Default.Send(new SubtitleSyncMessage(value));
+        }
     }
 
     public bool IsMiniMapEnabled
     {
         get => _isMiniMapEnabled;
-        set { if (SetProperty(ref _isMiniMapEnabled, value)) WeakReferenceMessenger.Default.Send(new OverlayToggleMessage("minimap", value)); }
+        set
+        {
+            if (!SetProperty(ref _isMiniMapEnabled, value)) return;
+            _settings.Set("display.minimap", value);
+            WeakReferenceMessenger.Default.Send(new OverlayToggleMessage("minimap", value));
+        }
     }
 
     public bool IsMinimapFilterEnabled
@@ -53,7 +73,10 @@ public partial class MainViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _isMinimapFilterEnabled, value))
+            {
+                _settings.Set("display.minimapFilter", value);
                 _subtitleService.MinimapFilterEnabled = value;
+            }
         }
     }
 
@@ -78,7 +101,7 @@ public partial class MainViewModel : ObservableObject
         TabManager tabManager, HotkeyService hotkeyService, WindowManager windowManager,
         GameDetector gameDetector, BookmarkService bookmarkService,
         SubtitleService subtitleService, DirectionService directionService,
-        HotkeyConfigManager hotkeyConfigManager, WindowStateRepository windowStateRepo)
+        HotkeyConfigManager hotkeyConfigManager, WindowStateRepository windowStateRepo, SettingsService settings)
     {
         _tabManager = tabManager;
         _hotkeyService = hotkeyService;
@@ -89,6 +112,11 @@ public partial class MainViewModel : ObservableObject
         _directionService = directionService;
         _hotkeyConfigManager = hotkeyConfigManager;
         _windowStateRepo = windowStateRepo;
+        _settings = settings;
+        _isSubtitleEnabled = settings.GetBoolean("display.subtitle");
+        _isMiniMapEnabled = settings.GetBoolean("display.minimap");
+        _isMinimapFilterEnabled = settings.GetBoolean("display.minimapFilter", true);
+        _opacity = settings.GetOpacity(windowStateRepo.Get("MainWindow")?.Opacity ?? 0.9);
 
         if (_tabManager.ActiveTab != null)
         {
@@ -278,3 +306,5 @@ public sealed class SubtitleSyncMessage { public bool Start { get; } public Subt
 public sealed class OpacityChangedMessage { public double Value { get; } public OpacityChangedMessage(double v) => Value = v; }
 public sealed class OpenSettingsMessage { }
 public sealed class RefreshBookmarksMessage { }
+public sealed class SaveWindowStatesMessage { }
+public sealed class SeekVideoMessage { public double Seconds { get; } public SeekVideoMessage(double s) => Seconds = s; }

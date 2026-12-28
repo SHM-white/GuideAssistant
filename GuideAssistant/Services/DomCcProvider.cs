@@ -1,4 +1,4 @@
-using Microsoft.Web.WebView2.Core;
+﻿using Microsoft.Web.WebView2.Core;
 using Serilog;
 
 namespace GuideAssistant.Services;
@@ -19,7 +19,9 @@ public class DomCcProvider : ISubtitleProvider, IDisposable
 
     public Task<bool> StartAsync(string url, SubtitleData? data = null)
     {
+        _lastText = null;
         _coreWebView.WebMessageReceived += OnCcMessage;
+        SetDomCcEnabled(true);
         Log.Information("DomCcProvider started (listening for __gv_cc messages)");
         return Task.FromResult(true);
     }
@@ -27,7 +29,21 @@ public class DomCcProvider : ISubtitleProvider, IDisposable
     public Task StopAsync()
     {
         _coreWebView.WebMessageReceived -= OnCcMessage;
+        SetDomCcEnabled(false);
         return Task.CompletedTask;
+    }
+
+    private void SetDomCcEnabled(bool enabled)
+    {
+        try
+        {
+            _ = _coreWebView.ExecuteScriptAsync(
+                enabled
+                    ? "window.__gv_setDomCcEnabled && window.__gv_setDomCcEnabled(true);"
+                    : "window.__gv_setDomCcEnabled && window.__gv_setDomCcEnabled(false);");
+        }
+        catch (ObjectDisposedException) { }
+        catch (Exception ex) { Log.Debug(ex, "DomCcProvider: failed to toggle DOM CC observer ({Enabled})", enabled); }
     }
 
     public void UpdateTime(double currentTime) { }
@@ -66,5 +82,6 @@ public class DomCcProvider : ISubtitleProvider, IDisposable
     {
         try { _coreWebView.WebMessageReceived -= OnCcMessage; }
         catch (ObjectDisposedException) { }
+        SetDomCcEnabled(false);
     }
 }

@@ -20,12 +20,14 @@ public sealed partial class SettingsWindow : Window
     private bool _refreshingScopes;
     private readonly GameDetector _gameDetector;
     private readonly GameConfigPage _gamesPage;
+    private readonly DataBackupService _backups;
 
     public SettingsWindow(SettingsViewModel viewModel)
     {
         InitializeComponent();
 
         _viewModel = viewModel;
+        _backups = App.Services.GetRequiredService<DataBackupService>();
         _gameDetector = App.Services.GetRequiredService<GameDetector>();
         _gamesPage = new GameConfigPage(
             App.Services.GetRequiredService<GameRepository>(),
@@ -39,6 +41,7 @@ public sealed partial class SettingsWindow : Window
         RefreshHotkeyScopeOptions();
         HotkeyList.ItemsSource = _viewModel.HotkeyRows;
         LoadDisplaySettings();
+        LoadBackupSettings();
         VersionText.Text = Services.VersionInfo.GetDisplayVersion();
 
         SettingsNav.SelectedItem = SettingsNav.MenuItems[0];
@@ -79,6 +82,7 @@ public sealed partial class SettingsWindow : Window
             HotkeysPage.Visibility = Visibility.Collapsed;
             GamesPage.Visibility = Visibility.Collapsed;
             DisplayPage.Visibility = Visibility.Collapsed;
+            DataPage.Visibility = Visibility.Collapsed;
             AboutPage.Visibility = Visibility.Collapsed;
 
             switch (item.Tag?.ToString())
@@ -95,6 +99,10 @@ public sealed partial class SettingsWindow : Window
                 case "display":
                     DisplayPage.Visibility = Visibility.Visible;
                     _viewModel.SelectPageCommand.Execute("display");
+                    break;
+                case "data":
+                    DataPage.Visibility = Visibility.Visible;
+                    _viewModel.SelectPageCommand.Execute("data");
                     break;
                 case "about":
                     AboutPage.Visibility = Visibility.Visible;
@@ -213,6 +221,113 @@ public sealed partial class SettingsWindow : Window
             _viewModel.ClearHotkeyCommand.Execute(row);
             UpdateHotkeyScopeUi();
         }
+    }
+
+    private void LoadBackupSettings()
+    {
+        AutoBackupToggle.IsChecked = _backups.AutoBackupEnabled;
+        AutoBackupToggle.Checked += (_, _) => _backups.AutoBackupEnabled = true;
+        AutoBackupToggle.Unchecked += (_, _) => _backups.AutoBackupEnabled = false;
+        BackupPathText.Text = _backups.BackupDirectory;
+        UpdatePendingImport();
+    }
+
+    private void UpdatePendingImport()
+    {
+        var pending = _backups.HasPendingImport;
+        PendingImportText.Text = pending ? "已有待导入备份，将在退出应用并重新启动后生效。" : "没有待导入备份。";
+        CancelImportButton.IsEnabled = pending;
+    }
+
+    private void ShowBackupResult(string message, bool error = false)
+    {
+        BackupResult.Severity = error ? InfoBarSeverity.Error : InfoBarSeverity.Success;
+        BackupResult.Message = message;
+        BackupResult.IsOpen = true;
+    }
+
+    private void SetBackupBusy(bool busy)
+    {
+        ExportDataButton.IsEnabled = ImportDataButton.IsEnabled = !busy;
+        CancelImportButton.IsEnabled = !busy && _backups.HasPendingImport;
+    }
+
+    private async void ExportData_Click(object sender, RoutedEventArgs e)
+    {
+        SetBackupBusy(true);
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedFileName = $"GuideAssistant-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add("GuideAssistant 备份", new List<string> { ".json" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+            WeakReferenceMessenger.Default.Send(new SaveWindowStatesMessage());
+            await Task.Run(() => _backups.Export(file.Path));
+            ShowBackupResult($"备份已导出：{file.Path}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Export failed");
+            ShowBackupResult($"导出失败：{ex.Message}", true);
+        }
+        finally { SetBackupBusy(false); }
+    }
+
+    private async void ImportData_Click(object sender, RoutedEventArgs e)
+    {
+        SetBackupBusy(true);
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            var confirmation = new ContentDialog
+            {
+                Title = "导入备份？",
+                Content = $"文件：{file.Name}\n\n下次启动时，收藏、游戏配置、快捷键和设置将被此备份替换（不会合并）。当前数据会先自动备份。\n\n备份中的游戏检测和辅助器启动配置也会恢复，请只导入你信任的备份。",
+                PrimaryButtonText = "下次启动时导入", CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close, XamlRoot = SettingsNav.XamlRoot
+            };
+            if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
+            await Task.Run(() => _backups.PrepareImport(file.Path));
+            UpdatePendingImport();
+            ShowBackupResult("备份已就绪。请退出应用并重新启动以完成导入；本次运行继续使用原有数据。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Import preparation failed");
+            ShowBackupResult($"无法导入：{ex.Message}", true);
+        }
+        finally { SetBackupBusy(false); }
+    }
+
+    private void CancelImport_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _backups.CancelImport();
+            UpdatePendingImport();
+            ShowBackupResult("已取消待导入备份，现有数据保持不变。");
+        }
+        catch (Exception ex) { ShowBackupResult($"取消失败：{ex.Message}", true); }
+    }
+
+    private async void OpenBackupFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(_backups.BackupDirectory);
+            var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(_backups.BackupDirectory);
+            if (!await Windows.System.Launcher.LaunchFolderAsync(folder))
+                ShowBackupResult("无法打开备份文件夹，请使用下方路径手动打开。", true);
+        }
+        catch (Exception ex) { ShowBackupResult($"无法打开备份文件夹：{ex.Message}", true); }
     }
 
     // ── Display ──────────────────────────────────────────

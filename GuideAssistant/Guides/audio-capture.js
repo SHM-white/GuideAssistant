@@ -4,19 +4,25 @@
 
   function initCapture(video) {
     if (!video || !video.captureStream) return;
-    try {
-      var ctx = new AudioContext({sampleRate: 16000});
-      var source = ctx.createMediaStreamSource(video.captureStream());
+
+    function postPcmBuffer(buffer) {
+      var bytes = new Uint8Array(buffer);
+      var binary = '';
+      for (var i = 0; i < bytes.byteLength; i++)
+        binary += String.fromCharCode(bytes[i]);
+      var base64 = btoa(binary);
+      try { chrome.webview.postMessage('__gv_audio:' + base64); } catch(e) {}
+    }
+
+    function connectSilent(node, ctx) {
+      var silent = ctx.createGain();
+      silent.gain.value = 0;
+      node.connect(silent);
+      silent.connect(ctx.destination);
+    }
+
+    function startScriptProcessor(ctx, source) {
       var processor = ctx.createScriptProcessor(4096, 1, 1);
-
-      source.connect(processor);
-    // ScriptProcessor requires an output connection; keep it inaudible.
-    var silent = ctx.createGain();
-    silent.gain.value = 0;
-    processor.connect(silent);
-    silent.connect(ctx.destination);
-      processor.connect(ctx.destination);
-
       processor.onaudioprocess = function(e) {
         var input = e.inputBuffer.getChannelData(0);
         var int16 = new Int16Array(input.length);
@@ -24,13 +30,59 @@
           var s = Math.max(-1, Math.min(1, input[i]));
           int16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
         }
-        var bytes = new Uint8Array(int16.buffer);
-        var binary = '';
-        for (var i = 0; i < bytes.byteLength; i++)
-          binary += String.fromCharCode(bytes[i]);
-        var base64 = btoa(binary);
-        try { chrome.webview.postMessage('__gv_audio:' + base64); } catch(e) {}
+        postPcmBuffer(int16.buffer);
       };
+      source.connect(processor);
+      connectSilent(processor, ctx);
+    }
+
+    try {
+      var ctx = new AudioContext({sampleRate: 16000});
+      var source = ctx.createMediaStreamSource(video.captureStream());
+
+      if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
+        var workletCode = `
+          class GvPcmProcessor extends AudioWorkletProcessor {
+            constructor() {
+              super();
+              this.buffer = new Int16Array(4096);
+              this.offset = 0;
+            }
+
+            process(inputs) {
+              var input = inputs[0][0];
+              if (!input) return true;
+              for (var i = 0; i < input.length; i++) {
+                var s = Math.max(-1, Math.min(1, input[i]));
+                this.buffer[this.offset++] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                if (this.offset === this.buffer.length) {
+                  var buf = this.buffer;
+                  this.port.postMessage(buf.buffer, [buf.buffer]);
+                  this.buffer = new Int16Array(4096);
+                  this.offset = 0;
+                }
+              }
+              return true;
+            }
+          }
+
+          registerProcessor('gv-pcm-processor', GvPcmProcessor);
+        `;
+        var blob = new Blob([workletCode], { type: 'application/javascript' });
+        var moduleUrl = URL.createObjectURL(blob);
+        ctx.audioWorklet.addModule(moduleUrl).then(function() {
+          URL.revokeObjectURL(moduleUrl);
+          var workletNode = new AudioWorkletNode(ctx, 'gv-pcm-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+          workletNode.port.onmessage = function(e) { postPcmBuffer(e.data); };
+          source.connect(workletNode);
+          connectSilent(workletNode, ctx);
+        }, function() {
+          URL.revokeObjectURL(moduleUrl);
+          startScriptProcessor(ctx, source);
+        });
+      } else {
+        startScriptProcessor(ctx, source);
+      }
     } catch(ex) {
       console.warn('[GuideAssistant] Audio capture: ' + ex.message);
     }

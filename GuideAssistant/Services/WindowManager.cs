@@ -27,6 +27,12 @@ public class WindowManager
             state.WindowName, state.X, state.Y, state.Width, state.Height, state.Opacity);
     }
 
+    public ScreenRect ClampToVisibleMonitors(int x, int y, int width, int height, int minWidth = 320, int minHeight = 200)
+    {
+        return MonitorBoundsClamper.ClampWindowRect(new ScreenRect(x, y, width, height),
+            Helpers.Win32Helper.GetMonitorWorkAreas(), minWidth, minHeight);
+    }
+
     public void SetOpacity(IntPtr hWnd, double opacity)
     {
         opacity = Math.Clamp(opacity, 0.1, 1.0);

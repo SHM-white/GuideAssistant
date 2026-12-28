@@ -7,6 +7,7 @@ namespace GuideAssistant.Data;
 public class Database
 {
     private readonly string _connectionString;
+    public string DataDirectory { get; }
 
     public Database()
     {
@@ -14,6 +15,7 @@ public class Database
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "GuideAssistant", "data.db");
         System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dbPath)!);
+        DataDirectory = System.IO.Path.GetDirectoryName(dbPath)!;
         _connectionString = $"Data Source={dbPath}";
     }
 
@@ -116,6 +118,7 @@ public class Database
         RebuildBookmarksIfNeeded(conn);
         EnsureGameHotkeyProfiles(conn);
         EnsureBookmarkGameConfigs(conn);
+        EnsureWorkspaceAndProgressTables(conn);
 
         Log.Information("Database initialized");
     }
@@ -150,7 +153,7 @@ public class Database
         using var versionCmd = conn.CreateCommand();
         versionCmd.CommandText = "SELECT value FROM settings WHERE key = 'db_version'";
         var currentVersion = versionCmd.ExecuteScalar() as string;
-        if (int.TryParse(currentVersion, out var version) && version > 5)
+        if (int.TryParse(currentVersion, out var version) && version > 6)
         {
             Log.Warning("Database version {Version} is newer than this application", version);
             return;
@@ -237,5 +240,33 @@ public class Database
         cmd.ExecuteNonQuery();
         tx.Commit();
         Log.Information("Database upgraded to version 5 with game-specific bookmarks");
+    }
+
+    private static void EnsureWorkspaceAndProgressTables(SqliteConnection conn)
+    {
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+            CREATE TABLE IF NOT EXISTS video_progress (
+                video_key TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                title TEXT,
+                position_seconds REAL NOT NULL,
+                duration_seconds REAL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS game_workspaces (
+                game_config_id INTEGER PRIMARY KEY REFERENCES game_configs(id) ON DELETE CASCADE,
+                main_x REAL, main_y REAL, main_width REAL, main_height REAL,
+                opacity REAL,
+                toolbar_x REAL, toolbar_y REAL, toolbar_width REAL, toolbar_height REAL,
+                last_url TEXT,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO settings(key, value) VALUES('db_version', '6')
+                ON CONFLICT(key) DO UPDATE SET value='6' WHERE CAST(settings.value AS INTEGER) < 6;";
+        cmd.ExecuteNonQuery();
+        tx.Commit();
     }
 }

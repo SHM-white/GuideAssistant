@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:GuideAssistant.Controls"
     xmlns:models="using:GuideAssistant.Models"
+    xmlns:views="using:GuideAssistant.Views"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -108,61 +109,120 @@
             <Grid RowSpacing="4">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" Padding="8,6" ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="13" Margin="0,0,6,0" />
-                        <TextBlock Text="收藏夹" FontWeight="SemiBold" FontSize="13"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                    <AutoSuggestBox x:Name="SearchBox" Grid.Column="1"
-                                    PlaceholderText="搜索..."
-                                    Width="160" Height="28" FontSize="12"
-                                    TextChanged="SearchBox_TextChanged"
-                                    QuerySubmitted="SearchBox_QuerySubmitted" />
-                    <Button x:Name="SaveMomentButton" Grid.Column="2" Height="28" Padding="8,0"
-                            Background="Transparent" BorderThickness="0"
-                            ToolTipService.ToolTip="收藏当前 B 站视频的播放时间"
-                            Click="SaveVideoMomentBtn_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <FontIcon Glyph="&#xE8A5;" FontSize="12" />
-                            <TextBlock Text="记时间点" FontSize="12" VerticalAlignment="Center" />
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8,6,8,0" Spacing="4">
+                    <ToggleButton x:Name="ModeBookmarksBtn" Content="收藏夹" IsChecked="True"
+                                  Height="28" Padding="10,0" FontSize="12" Click="ModeBookmarksBtn_Click" />
+                    <ToggleButton x:Name="ModeSubtitleBtn" Content="字幕检索"
+                                  Height="28" Padding="10,0" FontSize="12" Click="ModeSubtitleBtn_Click" />
+                </StackPanel>
+
+                <Grid x:Name="BookmarksPanel" Grid.Row="1" RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Padding="8,6" ColumnSpacing="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8B7;" FontSize="13" Margin="0,0,6,0" />
+                            <TextBlock Text="收藏夹" FontWeight="SemiBold" FontSize="13"
+                                       VerticalAlignment="Center" />
                         </StackPanel>
-                    </Button>
-                    <Button Grid.Column="3" Width="28" Height="28" Padding="0"
-                            Background="Transparent" BorderThickness="0"
-                            ToolTipService.ToolTip="新建文件夹"
-                            Click="NewFolderBtn_Click">
-                        <FontIcon Glyph="&#xE710;" FontSize="12" />
-                    </Button>
+                        <AutoSuggestBox x:Name="SearchBox" Grid.Column="1"
+                                        PlaceholderText="搜索..."
+                                        Width="160" Height="28" FontSize="12"
+                                        TextChanged="SearchBox_TextChanged"
+                                        QuerySubmitted="SearchBox_QuerySubmitted" />
+                        <Button x:Name="SaveMomentButton" Grid.Column="2" Height="28" Padding="8,0"
+                                Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="收藏当前 B 站视频的播放时间"
+                                Click="SaveVideoMomentBtn_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE8A5;" FontSize="12" />
+                                <TextBlock Text="记时间点" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="3" Width="28" Height="28" Padding="0"
+                                Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="新建文件夹"
+                                Click="NewFolderBtn_Click">
+                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <StackPanel Grid.Row="1" Margin="10,0,10,4" Spacing="4">
+                        <ComboBox x:Name="BookmarkGrouping" SelectedIndex="0"
+                                  AutomationProperties.Name="收藏分组方式"
+                                  SelectionChanged="BookmarkGrouping_SelectionChanged">
+                            <ComboBoxItem Content="按游戏分组" />
+                            <ComboBoxItem Content="按文件夹分组" />
+                        </ComboBox>
+                        <TextBlock x:Name="MomentStatusText"
+                                   FontSize="11" Opacity="0.65" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TreeView x:Name="BookmarksTreeView" Grid.Row="2"
+                               Margin="4,0,4,4"
+                               SelectionMode="Single"
+                               CanDragItems="False" CanReorderItems="False"
+                               ItemTemplateSelector="{StaticResource BookmarkTreeTemplateSelector}"
+                               ItemInvoked="BookmarksTreeView_ItemInvoked"
+                               RightTapped="BookmarksTreeView_RightTapped" />
                 </Grid>
 
-                <StackPanel Grid.Row="1" Margin="10,0,10,4" Spacing="4">
-                    <ComboBox x:Name="BookmarkGrouping" SelectedIndex="0"
-                              AutomationProperties.Name="收藏分组方式"
-                              SelectionChanged="BookmarkGrouping_SelectionChanged">
-                        <ComboBoxItem Content="按游戏分组" />
-                        <ComboBoxItem Content="按文件夹分组" />
-                    </ComboBox>
-                    <TextBlock x:Name="MomentStatusText"
+                <Grid x:Name="SubtitleSearchPanel" Grid.Row="1" Visibility="Collapsed" RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Margin="8,4,8,0" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SubtitleSearchBox"
+                                 PlaceholderText="搜索字幕"
+                                 AutomationProperties.Name="搜索字幕" />
+                        <CheckBox x:Name="SubtitleDirectionOnlyCheck" Grid.Column="1"
+                                  Content="仅方位" MinWidth="0" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="SubtitleSearchStatus" Grid.Row="1" Margin="8,0"
                                FontSize="11" Opacity="0.65" TextWrapping="Wrap" />
-                </StackPanel>
-                <TreeView x:Name="BookmarksTreeView" Grid.Row="2"
-                           Margin="4,0,4,4"
-                           SelectionMode="Single"
-                           CanDragItems="False" CanReorderItems="False"
-                           ItemTemplateSelector="{StaticResource BookmarkTreeTemplateSelector}"
-                           ItemInvoked="BookmarksTreeView_ItemInvoked"
-                           RightTapped="BookmarksTreeView_RightTapped" />
+                    <ListView x:Name="SubtitleResultsList" Grid.Row="2" Margin="4,0,4,4"
+                              IsItemClickEnabled="True" SelectionMode="None"
+                              ItemClick="SubtitleResultsList_ItemClick">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="8,6" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="views:SubtitleSearchResultItem">
+                                <StackPanel Spacing="2">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{x:Bind TimeLabel}" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="{x:Bind DirectionBadge}" FontSize="12" />
+                                    </StackPanel>
+                                    <TextBlock Text="{x:Bind Content}" FontSize="12" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind ContextSnippet}" FontSize="11"
+                                               Opacity="0.65" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
             </Grid>
         </Border>
     </Grid>

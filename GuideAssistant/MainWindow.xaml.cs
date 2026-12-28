@@ -1,6 +1,7 @@
-using CommunityToolkit.Mvvm.Messaging;
+﻿using CommunityToolkit.Mvvm.Messaging;
 using CommunityToolkit.Mvvm.Input;
 using GuideAssistant.Controls;
+using GuideAssistant.Data;
 using GuideAssistant.Helpers;
 using GuideAssistant.Models;
 using GuideAssistant.Services;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Serilog;
+using System.Text.Json;
 using WinRT.Interop;
 
 namespace GuideAssistant;
@@ -26,6 +28,7 @@ public sealed partial class MainWindow : Window
     private readonly GameDetector _gameDetector;
     private readonly HotkeyService _hotkeyService;
     private readonly HotkeyConfigManager _hotkeyConfigManager;
+    private readonly WorkspaceRepository _workspaceRepo;
 
     private ToolbarWindow? _toolbarWindow;
     private readonly IOverlayController _overlayCtrl;
@@ -40,7 +43,16 @@ public sealed partial class MainWindow : Window
     private TaskbarIcon? _trayIcon;
     private IntPtr _hwnd;
     private System.Timers.Timer? _subtitleTimeSyncTimer;
+    private bool _subtitleTimeSyncEnabled;
     private int _bilibiliNavigationVersion;
+    private int? _activeWorkspaceGameId;
+    private string? _lastTrackedVideoKey;
+    private string? _lastTrackedVideoUrl;
+    private string? _lastTrackedVideoTitle;
+    private double _lastTrackedPosition;
+    private double _lastTrackedDuration;
+    private DateTime _lastProgressSavedUtc = DateTime.MinValue;
+    private bool _videoProgressResumePending;
 
     public MainViewModel ViewModel => _viewModel;
 
@@ -49,7 +61,7 @@ public sealed partial class MainWindow : Window
         SubtitleService subtitleService, DirectionService directionService,
         GameDetector gameDetector, HotkeyService hotkeyService, HotkeyConfigManager hotkeyConfigManager,
         IOverlayController overlayCtrl, AudioCaptureService audioCapture, SpeechRecognitionService speechRecognition,
-        BilibiliApi bilibiliApi, BookmarkService bookmarkService)
+        BilibiliApi bilibiliApi, BookmarkService bookmarkService, WorkspaceRepository workspaceRepo)
     {
         InitializeComponent();
         _viewModel = viewModel;
@@ -65,6 +77,7 @@ public sealed partial class MainWindow : Window
         _speechRecognition = speechRecognition;
         _bilibiliApi = bilibiliApi;
         _bookmarkService = bookmarkService;
+        _workspaceRepo = workspaceRepo;
 
         // React to hotkey binding changes (from Settings or elsewhere)
         _hotkeyConfigManager.BindingsChanged += () =>
@@ -89,6 +102,20 @@ public sealed partial class MainWindow : Window
         _gameDetector.Start();
 
         RegisterMessengerHandlers();
+        _subtitleTimeSyncEnabled = _viewModel.IsSubtitleEnabled;
+        if (_subtitleTimeSyncEnabled) _overlayCtrl.ShowSubtitle();
+        StartSubtitleTimeSync();
+        if (_viewModel.IsMiniMapEnabled) _overlayCtrl.ShowMiniMap();
+        RootGrid.Loaded += async (_, _) =>
+        {
+            var notice = App.Services.GetRequiredService<DataBackupService>().StartupNotice;
+            if (notice == null) return;
+            await new Microsoft.UI.Xaml.Controls.ContentDialog
+            {
+                Title = "数据与备份", Content = notice, CloseButtonText = "知道了",
+                XamlRoot = RootGrid.XamlRoot
+            }.ShowAsync();
+        };
         InitializeTrayIcon();
 
         try
@@ -105,6 +132,15 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             _hotkeyConfigManager.SetActiveGame(game?.Id);
+
+            if (game != null && _activeWorkspaceGameId != game.Id)
+            {
+                if (_activeWorkspaceGameId.HasValue)
+                    SaveGameWorkspace(_activeWorkspaceGameId.Value);
+
+                _activeWorkspaceGameId = game.Id;
+                RestoreGameWorkspace(game.Id);
+            }
         });
     }
 
@@ -135,7 +171,7 @@ public sealed partial class MainWindow : Window
         if (_viewModel.IsSubtitleEnabled && !_overlayCtrl.IsSubtitleVisible)
         {
             _overlayCtrl.ShowSubtitle();
-            StartSubtitleTimeSync();
+            _subtitleTimeSyncEnabled = true;
         }
         if (_viewModel.IsMiniMapEnabled && !_overlayCtrl.IsMiniMapVisible)
         {
@@ -169,13 +205,29 @@ public sealed partial class MainWindow : Window
         WebViewControl.UrlChanged += url =>
         {
             var navigationVersion = System.Threading.Interlocked.Increment(ref _bilibiliNavigationVersion);
+            PersistCurrentVideoProgress(force: true);
+            _videoProgressResumePending = false;
+            if (VideoProgressPolicy.TryBuildVideoKey(url, out var newKey))
+            {
+                _lastTrackedVideoKey = newKey;
+                _lastTrackedVideoUrl = url;
+                _lastTrackedVideoTitle = _viewModel.CurrentTitle;
+                _lastTrackedPosition = 0;
+                _lastTrackedDuration = 0;
+                _videoProgressResumePending = !VideoProgressPolicy.HasExplicitTimestamp(url);
+            }
+            else
+            {
+                _lastTrackedVideoKey = null;
+            }
+
             _viewModel.CurrentUrl = url;
             _viewModel.UpdateBookmarkState(url);
 
             // Update toolbar address bar for every navigation
             _toolbarVM?.OnUrlChanged(url);
 
-            if (BilibiliMomentLink.IsVideoUrl(url))
+            if (_lastTrackedVideoKey != null || BilibiliMomentLink.IsVideoUrl(url))
             {
                 _ = HandleBilibiliVideoNavigationAsync(url, navigationVersion);
             }
@@ -245,6 +297,58 @@ public sealed partial class MainWindow : Window
 
         _subtitleService.SetCoreWebView(wv);
         await _subtitleService.LoadSubtitle(url);
+
+        if (navigationVersion != System.Threading.Volatile.Read(ref _bilibiliNavigationVersion))
+            return;
+
+        if (VideoProgressPolicy.TryBuildVideoKey(url, out var key))
+        {
+            var saved = _workspaceRepo.GetVideoProgress(key);
+            if (saved != null && VideoProgressPolicy.ShouldAutoResume(saved.PositionSeconds, saved.DurationSeconds, url))
+            {
+                _ = TryResumeVideoProgressAsync(saved.PositionSeconds, navigationVersion);
+                return;
+            }
+        }
+
+        _videoProgressResumePending = false;
+    }
+
+    private async Task TryResumeVideoProgressAsync(double targetSeconds, int navigationVersion)
+    {
+        try
+        {
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (navigationVersion != System.Threading.Volatile.Read(ref _bilibiliNavigationVersion))
+                    return;
+
+                var json = await WebViewControl.ExecuteScript("window.__gv_player?.getTime() ?? null");
+                if (navigationVersion != System.Threading.Volatile.Read(ref _bilibiliNavigationVersion))
+                    return;
+
+                if (!string.IsNullOrEmpty(json) && !_viewModel.IsLoading)
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+                    if (root.ValueKind == JsonValueKind.Object &&
+                        root.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
+                        duration.TryGetDouble(out var seconds) && double.IsFinite(seconds) && seconds > 0 &&
+                        targetSeconds < seconds - 10)
+                    {
+                        await WebViewControl.SeekVideoAsync(targetSeconds);
+                        return;
+                    }
+                }
+
+                if (attempt < 5) await Task.Delay(500);
+            }
+        }
+        finally
+        {
+            if (navigationVersion == System.Threading.Volatile.Read(ref _bilibiliNavigationVersion))
+                _videoProgressResumePending = false;
+        }
     }
 
     private void AttachWebMessageHandler(Microsoft.Web.WebView2.Core.CoreWebView2 wv)
@@ -269,16 +373,23 @@ public sealed partial class MainWindow : Window
         }
         else if (txt.StartsWith("__gv_subtitle_json:"))
         {
-            // Format: __gv_subtitle_json:bvid:json_body
             var payload = txt["__gv_subtitle_json:".Length..];
             var sep = payload.IndexOf(':');
             if (sep > 0)
             {
-                var bvid = payload[..sep];
+                var header = payload[..sep];
                 var json = payload[(sep + 1)..];
-                BilibiliApi.CacheInterceptedSubtitle(bvid, json);
-                // Replace provider data with intercepted (accurate) subtitle
-                _ = _subtitleService.ReplaceWithInterceptedAsync(bvid, json);
+                var bvid = header;
+                var page = 1;
+                var pSep = header.IndexOf("|p=", StringComparison.Ordinal);
+                if (pSep > 0)
+                {
+                    bvid = header[..pSep];
+                    if (!int.TryParse(header[(pSep + 3)..], out page) || page < 1)
+                        page = 1;
+                }
+                BilibiliApi.CacheInterceptedSubtitle(bvid, json, page);
+                _ = _subtitleService.ReplaceWithInterceptedAsync(bvid, json, page);
             }
         }
     }
@@ -287,6 +398,8 @@ public sealed partial class MainWindow : Window
 
     private void RegisterMessengerHandlers()
     {
+        WeakReferenceMessenger.Default.Register<SaveWindowStatesMessage>(this, (_, _) => SaveWindowState());
+        WeakReferenceMessenger.Default.Register<SeekVideoMessage>(this, (r, m) => _ = WebViewControl.SeekVideoAsync(m.Seconds));
         WeakReferenceMessenger.Default.Register<WebViewNavigateMessage>(this, (r, m) =>
             WebViewControl.Navigate(m.Url));
 
@@ -324,8 +437,9 @@ public sealed partial class MainWindow : Window
         {
             if (m.Type == "subtitle")
             {
-                if (m.Enabled) { _overlayCtrl.ShowSubtitle(); StartSubtitleTimeSync(); }
-                else { StopSubtitleTimeSync(); _overlayCtrl.HideSubtitle(); }
+                _subtitleTimeSyncEnabled = m.Enabled;
+                if (m.Enabled) _overlayCtrl.ShowSubtitle();
+                else _overlayCtrl.HideSubtitle();
             }
             else if (m.Type == "minimap")
             {
@@ -341,8 +455,8 @@ public sealed partial class MainWindow : Window
 
         WeakReferenceMessenger.Default.Register<SubtitleSyncMessage>(this, (r, m) =>
         {
-            if (m.Start) StartSubtitleTimeSync();
-            else { StopSubtitleTimeSync(); _overlayCtrl.UpdateSubtitle(""); }
+            _subtitleTimeSyncEnabled = m.Start;
+            if (!m.Start) _overlayCtrl.UpdateSubtitle("");
         });
 
         WeakReferenceMessenger.Default.Register<OpenSettingsMessage>(this, (r, m) =>
@@ -453,15 +567,37 @@ public sealed partial class MainWindow : Window
         {
             DispatcherQueue.TryEnqueue(async () =>
             {
+                if (_subtitleTimeSyncTimer == null || (!_subtitleTimeSyncEnabled && _lastTrackedVideoKey == null) || _viewModel.IsLoading)
+                    return;
+
                 try
                 {
-                    var json = await WebViewControl.ExecuteScript("window.__gv_player.getTime()");
-                    if (!string.IsNullOrEmpty(json))
+                    var navigationVersion = System.Threading.Volatile.Read(ref _bilibiliNavigationVersion);
+                    var json = await WebViewControl.ExecuteScript("window.__gv_player?.getTime() ?? null");
+                    if (navigationVersion != System.Threading.Volatile.Read(ref _bilibiliNavigationVersion) ||
+                        string.IsNullOrEmpty(json) || _viewModel.IsLoading)
+                        return;
+
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object ||
+                        !root.TryGetProperty("current", out var current) || current.ValueKind != JsonValueKind.Number ||
+                        !current.TryGetDouble(out var position))
+                        return;
+
+                    if (_subtitleTimeSyncEnabled) _subtitleService.UpdateTime(position);
+
+                    if (_lastTrackedVideoKey != null)
                     {
-                        var doc = System.Text.Json.JsonDocument.Parse(json);
-                        var root = doc.RootElement;
-                        if (root.TryGetProperty("current", out var current))
-                            _subtitleService.UpdateTime(current.GetDouble());
+                        _lastTrackedPosition = position;
+                        if (root.TryGetProperty("duration", out var duration) && duration.ValueKind == JsonValueKind.Number &&
+                            duration.TryGetDouble(out var dur))
+                            _lastTrackedDuration = dur;
+                        _lastTrackedVideoTitle = _viewModel.CurrentTitle;
+
+                        // Let the resume lookup read the saved position before the next periodic write.
+                        if (!_videoProgressResumePending && (DateTime.UtcNow - _lastProgressSavedUtc).TotalSeconds >= 5)
+                            PersistCurrentVideoProgress(force: false);
                     }
                 }
                 catch (Exception ex) { Log.Debug(ex, "Subtitle sync tick failed"); }
@@ -471,6 +607,35 @@ public sealed partial class MainWindow : Window
     }
 
     private void StopSubtitleTimeSync() { _subtitleTimeSyncTimer?.Dispose(); _subtitleTimeSyncTimer = null; }
+
+    private void PersistCurrentVideoProgress(bool force)
+    {
+        if (_lastTrackedVideoKey == null || string.IsNullOrEmpty(_lastTrackedVideoUrl)) return;
+
+        var now = DateTime.UtcNow;
+        if (!force && (now - _lastProgressSavedUtc).TotalSeconds < 5) return;
+
+        if (VideoProgressPolicy.ShouldClearCompleted(_lastTrackedPosition, _lastTrackedDuration))
+        {
+            _workspaceRepo.DeleteVideoProgress(_lastTrackedVideoKey);
+            _lastProgressSavedUtc = now;
+            return;
+        }
+
+        if (VideoProgressPolicy.ShouldPersistProgress(_lastTrackedPosition, _lastTrackedDuration))
+        {
+            _workspaceRepo.UpsertVideoProgress(new VideoProgressRecord
+            {
+                VideoKey = _lastTrackedVideoKey,
+                Url = _lastTrackedVideoUrl,
+                Title = _lastTrackedVideoTitle,
+                PositionSeconds = _lastTrackedPosition,
+                DurationSeconds = _lastTrackedDuration,
+                UpdatedAt = now.ToString("O")
+            });
+            _lastProgressSavedUtc = now;
+        }
+    }
 
     // ── Tray Icon ──────────────────────────────────────
 
@@ -501,7 +666,7 @@ public sealed partial class MainWindow : Window
                         OpenSettingsWindow();
                         break;
                     case 4:
-                        App.Current.Exit();
+                        Close();
                         break;
                 }
             })
@@ -518,13 +683,9 @@ public sealed partial class MainWindow : Window
         if (state == null || AppWindow == null) return;
         try
         {
-            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32
-            {
-                X = (int)state.X, Y = (int)state.Y,
-                Width = (int)state.Width, Height = (int)state.Height
-            });
-            _windowManager.SetOpacity(_hwnd, state.Opacity);
-            _viewModel.Opacity = state.Opacity;
+            var bounds = _windowManager.ClampToVisibleMonitors((int)state.X, (int)state.Y, (int)state.Width, (int)state.Height);
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+            _windowManager.SetOpacity(_hwnd, _viewModel.Opacity);
         }
         catch (Exception ex) { Log.Warning(ex, "Restore window state failed"); }
     }
@@ -536,9 +697,70 @@ public sealed partial class MainWindow : Window
         _viewModel.SaveWindowState(pos.X, pos.Y, size.Width, size.Height);
     }
 
+    private void SaveGameWorkspace(int gameConfigId)
+    {
+        var mainPosition = AppWindow.Position;
+        var mainSize = AppWindow.Size;
+        var toolbarPosition = _toolbarWindow?.AppWindow.Position;
+        var toolbarSize = _toolbarWindow?.AppWindow.Size;
+
+        _workspaceRepo.UpsertGameWorkspace(new GameWorkspaceRecord
+        {
+            GameConfigId = gameConfigId,
+            MainX = mainPosition.X,
+            MainY = mainPosition.Y,
+            MainWidth = mainSize.Width,
+            MainHeight = mainSize.Height,
+            Opacity = _viewModel.Opacity,
+            ToolbarX = toolbarPosition?.X,
+            ToolbarY = toolbarPosition?.Y,
+            ToolbarWidth = toolbarSize?.Width,
+            ToolbarHeight = toolbarSize?.Height,
+            LastUrl = _tabManager.ActiveTab?.Url,
+            UpdatedAt = DateTime.UtcNow.ToString("O")
+        });
+    }
+
+    private void RestoreGameWorkspace(int gameConfigId)
+    {
+        var ws = _workspaceRepo.GetGameWorkspace(gameConfigId);
+        if (ws == null) return;
+
+        if (ws is { MainWidth: >= 320, MainHeight: >= 200 })
+        {
+            var position = AppWindow.Position;
+            var bounds = _windowManager.ClampToVisibleMonitors((int)(ws.MainX ?? position.X),
+                (int)(ws.MainY ?? position.Y), (int)ws.MainWidth.Value, (int)ws.MainHeight.Value);
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+        }
+
+        if (ws.Opacity is >= 0.1 and <= 1.0)
+        {
+            _viewModel.Opacity = ws.Opacity.Value;
+            _windowManager.SetOpacity(_hwnd, ws.Opacity.Value);
+        }
+
+        if (_toolbarWindow != null && ws is { ToolbarWidth: >= 320, ToolbarHeight: >= 200, ToolbarX: double x, ToolbarY: double y })
+            _toolbarWindow.ApplyWorkspaceBounds((int)x, (int)y, (int)ws.ToolbarWidth.Value, (int)ws.ToolbarHeight.Value);
+
+        if (_tabManager.ActiveTab is { } activeTab &&
+            Uri.TryCreate(ws.LastUrl, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+            !string.Equals(ws.LastUrl, _viewModel.CurrentUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            activeTab.Url = uri.OriginalString;
+            WebViewControl.Navigate(activeTab.Url);
+        }
+    }
+
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         SaveWindowState();
+        PersistCurrentVideoProgress(force: true);
+        if (_activeWorkspaceGameId.HasValue)
+            SaveGameWorkspace(_activeWorkspaceGameId.Value);
+
+        System.Threading.Interlocked.Increment(ref _bilibiliNavigationVersion);
         StopSubtitleTimeSync();
         _overlayCtrl.HideSubtitle();
         _overlayCtrl.HideMiniMap();

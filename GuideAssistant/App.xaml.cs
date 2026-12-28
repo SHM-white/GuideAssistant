@@ -47,6 +47,7 @@ namespace GuideAssistant
             // Initialize database
             var db = Services.GetRequiredService<Database>();
             db.Initialize();
+            Services.GetRequiredService<DataBackupService>().Initialize();
 
             // Ensure default hotkey profile exists (seeded from KnownActions)
             var hotkeyConfig = Services.GetRequiredService<HotkeyConfigManager>();
@@ -62,12 +63,15 @@ namespace GuideAssistant
             services.AddSingleton<GameRepository>();
             services.AddSingleton<HotkeyRepository>();
             services.AddSingleton<WindowStateRepository>();
+            services.AddSingleton<WorkspaceRepository>();
 
             // Services
             services.AddSingleton<TabManager>();
             services.AddSingleton<HotkeyService>();
             services.AddSingleton<HotkeyConfigManager>();
             services.AddSingleton<WindowManager>();
+            services.AddSingleton<SettingsService>();
+            services.AddSingleton<DataBackupService>();
             services.AddSingleton<BookmarkService>();
             services.AddSingleton<BilibiliApi>();
             services.AddSingleton<SubtitleService>();

@@ -95,6 +95,49 @@ public static class Win32Helper
     public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    private delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clipRect, MonitorEnumProc callback, IntPtr data);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetMonitorInfoW(IntPtr monitor, ref MONITORINFO info);
+
+    public static List<GuideAssistant.Services.ScreenRect> GetMonitorWorkAreas()
+    {
+        var workAreas = new List<GuideAssistant.Services.ScreenRect>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
+        {
+            var info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfoW(monitor, ref info))
+            {
+                var work = info.rcWork;
+                workAreas.Add(new GuideAssistant.Services.ScreenRect(work.Left, work.Top,
+                    work.Right - work.Left, work.Bottom - work.Top));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return workAreas;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct POINT
     {
         public int X;

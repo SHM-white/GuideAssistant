@@ -1,4 +1,4 @@
-using Serilog;
+﻿using Serilog;
 
 namespace GuideAssistant.Services;
 
@@ -13,7 +13,7 @@ public class SubtitleService
     private Microsoft.Web.WebView2.Core.CoreWebView2? _coreWebView;
     private double _currentTime;
     private long _subtitleSessionGeneration;
-    private string? _currentBvid;
+    private string? _currentVideoKey;
     private readonly Dictionary<string, SubtitleData> _subtitleCache = new();
     public event Action<string>? SubtitleChanged;
     public event Action<string>? DirectionWordDetected;
@@ -28,6 +28,7 @@ public class SubtitleService
     /// Toggle via settings UI or hotkey (default: B key).
     /// </summary>
     public bool MinimapFilterEnabled { get; set; } = true;
+    public SubtitleData? CurrentSubtitleData { get; private set; }
 
     public SubtitleService(BilibiliApi bilibiliApi, SpeechRecognitionService speechRecognition)
     {
@@ -37,38 +38,45 @@ public class SubtitleService
 
     public void SetCoreWebView(Microsoft.Web.WebView2.Core.CoreWebView2? wv) => _coreWebView = wv;
 
+    public IReadOnlyList<SubtitleSearchHit> SearchCurrentSubtitles(
+        string? query, int maxResults = 50, bool directionOnly = false) =>
+        SubtitleSearchIndex.Search(CurrentSubtitleData, query, maxResults, directionOnly, MinimapFilterEnabled);
+
     public async Task LoadSubtitle(string url)
     {
         var bvid = BilibiliApi.ExtractBvid(url);
         if (bvid == null) return;
 
+        var page = BilibiliApi.ExtractPartNumber(url);
+        var videoKey = BilibiliApi.BuildVideoKey(bvid, page);
         var generation = System.Threading.Interlocked.Increment(ref _subtitleSessionGeneration);
-        _currentBvid = bvid;
+        _currentVideoKey = videoKey;
+        CurrentSubtitleData = null;
 
         try
         {
             DetachActiveSpeechRecognition();
             await StopSpeechRecognitionAsync();
-            if (!IsCurrentSession(generation, bvid)) return;
+            if (!IsCurrentSession(generation, videoKey)) return;
 
             await StopActiveProvider();
-            if (!IsCurrentSession(generation, bvid)) return;
+            if (!IsCurrentSession(generation, videoKey)) return;
 
             // Clear subtitle overlay after old sources are detached and stopped.
             _lastProviderSubtitleText = "";
             SubtitleChanged?.Invoke("");
 
             // Check cache first to avoid B站 API data inconsistency on repeated calls
-            if (!_subtitleCache.TryGetValue(bvid, out SubtitleData? data))
+            if (!_subtitleCache.TryGetValue(videoKey, out SubtitleData? data))
             {
                 try
                 {
                     data = await _bilibiliApi.GetSubtitle(url);
-                    if (!IsCurrentSession(generation, bvid)) return;
+                    if (!IsCurrentSession(generation, videoKey)) return;
                     if (data != null && data.Items.Count > 0)
                     {
-                        _subtitleCache[bvid] = data;
-                        Log.Information("SubtitleService: fetched and cached {Count} items for bvid={Bvid}", data.Items.Count, bvid);
+                        _subtitleCache[videoKey] = data;
+                        Log.Information("SubtitleService: fetched and cached {Count} items for {VideoKey}", data.Items.Count, videoKey);
                     }
                 }
                 catch (Exception ex)
@@ -78,9 +86,9 @@ public class SubtitleService
             }
             else
             {
-                Log.Information("SubtitleService: using cached {Count} items for bvid={Bvid}", data.Items.Count, bvid);
+                Log.Information("SubtitleService: using cached {Count} items for {VideoKey}", data.Items.Count, videoKey);
             }
-            if (!IsCurrentSession(generation, bvid)) return;
+            if (!IsCurrentSession(generation, videoKey)) return;
 
             if (data != null && data.Items.Count > 0)
             {
@@ -88,14 +96,15 @@ public class SubtitleService
                 {
                     var ccProvider = new BilibiliCcProvider(_bilibiliApi);
                     var started = await ccProvider.StartAsync(url, data);
-                    if (!IsCurrentSession(generation, bvid))
+                    if (!IsCurrentSession(generation, videoKey))
                     {
                         await ccProvider.StopAsync();
                         return;
                     }
                     if (started)
                     {
-                        ActivateProvider(ccProvider, generation, bvid);
+                        ActivateProvider(ccProvider, generation, videoKey);
+                        CurrentSubtitleData = data;
                         Log.Information("SubtitleService: API CC mode active ({Count} items)", data.Items.Count);
                         return;
                     }
@@ -105,8 +114,9 @@ public class SubtitleService
                     Log.Warning(ex, "SubtitleService: API CC provider failed for {Url}", url);
                 }
             }
-            if (!IsCurrentSession(generation, bvid)) return;
+            if (!IsCurrentSession(generation, videoKey)) return;
 
+            CurrentSubtitleData = null;
             var domActive = false;
             // Tier 2: DOM CC provider (reads CC text from WebView2 DOM in real-time)
             if (_coreWebView != null)
@@ -115,14 +125,14 @@ public class SubtitleService
                 {
                     var domProvider = new DomCcProvider(_coreWebView);
                     var started = await domProvider.StartAsync(url);
-                    if (!IsCurrentSession(generation, bvid))
+                    if (!IsCurrentSession(generation, videoKey))
                     {
                         await domProvider.StopAsync();
                         return;
                     }
                     if (started)
                     {
-                        ActivateProvider(domProvider, generation, bvid);
+                        ActivateProvider(domProvider, generation, videoKey);
                         domActive = true;
                         Log.Information("SubtitleService: DOM CC mode active (waiting for on-screen CC)");
                     }
@@ -132,15 +142,15 @@ public class SubtitleService
                     Log.Warning(ex, "SubtitleService: DOM CC provider failed for {Url}", url);
                 }
             }
-            if (!IsCurrentSession(generation, bvid)) return;
+            if (!IsCurrentSession(generation, videoKey)) return;
 
             // Tier 3: Speech recognition (last resort)
             Action<string>? speechHandler = null;
             try
             {
-                speechHandler = AttachSpeechRecognition(generation, bvid);
+                speechHandler = AttachSpeechRecognition(generation, videoKey);
                 var speechStarted = await _speechRecognition.StartAsync();
-                if (!IsCurrentSession(generation, bvid))
+                if (!IsCurrentSession(generation, videoKey))
                 {
                     DetachSpeechRecognition(speechHandler);
                     return;
@@ -166,7 +176,7 @@ public class SubtitleService
             {
                 if (speechHandler != null)
                     DetachSpeechRecognition(speechHandler);
-                if (!IsCurrentSession(generation, bvid)) return;
+                if (!IsCurrentSession(generation, videoKey)) return;
                 if (domActive)
                 {
                     Log.Warning(ex, "SubtitleService: Speech recognition unavailable while DOM CC remains active");
@@ -191,7 +201,8 @@ public class SubtitleService
     public async Task StopSessionAsync()
     {
         var generation = System.Threading.Interlocked.Increment(ref _subtitleSessionGeneration);
-        _currentBvid = null;
+        _currentVideoKey = null;
+        CurrentSubtitleData = null;
         DetachActiveSpeechRecognition();
 
         try
@@ -213,19 +224,19 @@ public class SubtitleService
         }
     }
 
-    private bool IsCurrentSession(long generation, string bvid) => _subtitleSessionGeneration == generation && string.Equals(_currentBvid, bvid, StringComparison.Ordinal);
+    private bool IsCurrentSession(long generation, string videoKey) => _subtitleSessionGeneration == generation && string.Equals(_currentVideoKey, videoKey, StringComparison.Ordinal);
 
-    private void ActivateProvider(ISubtitleProvider provider, long generation, string bvid)
+    private void ActivateProvider(ISubtitleProvider provider, long generation, string videoKey)
     {
         Action<string> subtitleHandler = text =>
         {
-            if (!ReferenceEquals(_activeProvider, provider) || !IsCurrentSession(generation, bvid)) return;
+            if (!ReferenceEquals(_activeProvider, provider) || !IsCurrentSession(generation, videoKey)) return;
             _lastProviderSubtitleText = text;
             SubtitleChanged?.Invoke(text);
         };
         Action<string> directionHandler = text =>
         {
-            if (!ReferenceEquals(_activeProvider, provider) || !IsCurrentSession(generation, bvid)) return;
+            if (!ReferenceEquals(_activeProvider, provider) || !IsCurrentSession(generation, videoKey)) return;
             EmitDirection(text);
         };
 
@@ -236,12 +247,12 @@ public class SubtitleService
         provider.DirectionWordDetected += directionHandler;
     }
 
-    private Action<string> AttachSpeechRecognition(long generation, string bvid)
+    private Action<string> AttachSpeechRecognition(long generation, string videoKey)
     {
         Action<string>? handler = null;
         handler = text =>
         {
-            if (!ReferenceEquals(_activeSpeechRecognized, handler) || !IsCurrentSession(generation, bvid)) return;
+            if (!ReferenceEquals(_activeSpeechRecognized, handler) || !IsCurrentSession(generation, videoKey)) return;
             OnSpeechRecognized(text);
         };
 
@@ -289,10 +300,12 @@ public class SubtitleService
     }
 
     /// <summary>Replace current provider with intercepted subtitle data (fetched from WebView2 fetch interceptor).</summary>
-    public async Task ReplaceWithInterceptedAsync(string bvid, string jsonBody)
+    public async Task ReplaceWithInterceptedAsync(string bvid, string jsonBody, int page = 1)
     {
+        var normalizedPage = Math.Max(1, page);
+        var videoKey = BilibiliApi.BuildVideoKey(bvid, normalizedPage);
         var generation = _subtitleSessionGeneration;
-        if (!IsCurrentSession(generation, bvid)) return;
+        if (!IsCurrentSession(generation, videoKey)) return;
 
         try
         {
@@ -308,24 +321,25 @@ public class SubtitleService
                     Content = item.GetProperty("content").GetString() ?? ""
                 });
             }
-            var data = new SubtitleData { Items = items };
-            if (!IsCurrentSession(generation, bvid)) return;
+            var data = new SubtitleData { Page = normalizedPage, Items = items };
+            if (!IsCurrentSession(generation, videoKey)) return;
 
-            _subtitleCache[bvid] = data;
+            _subtitleCache[videoKey] = data;
 
             // Only replace if current provider is BilibiliCcProvider (API-based)
             if (_activeProvider is BilibiliCcProvider cc)
             {
-                if (!IsCurrentSession(generation, bvid) || !ReferenceEquals(_activeProvider, cc)) return;
+                if (!IsCurrentSession(generation, videoKey) || !ReferenceEquals(_activeProvider, cc)) return;
                 var started = await cc.StartAsync("", data);
-                if (!IsCurrentSession(generation, bvid) || !ReferenceEquals(_activeProvider, cc))
+                if (!IsCurrentSession(generation, videoKey) || !ReferenceEquals(_activeProvider, cc))
                 {
                     await cc.StopAsync();
                     return;
                 }
                 if (started)
                 {
-                    Log.Information("SubtitleService: replaced with intercepted subtitle for bvid={Bvid}, {Count} items", bvid, items.Count);
+                    CurrentSubtitleData = data;
+                    Log.Information("SubtitleService: replaced with intercepted subtitle for {VideoKey}, {Count} items", videoKey, items.Count);
                 }
             }
             else
@@ -333,28 +347,29 @@ public class SubtitleService
                 // No active API provider yet — start one with intercepted data
                 DetachActiveSpeechRecognition();
                 await StopSpeechRecognitionAsync();
-                if (!IsCurrentSession(generation, bvid)) return;
+                if (!IsCurrentSession(generation, videoKey)) return;
 
                 await StopActiveProvider();
-                if (!IsCurrentSession(generation, bvid)) return;
+                if (!IsCurrentSession(generation, videoKey)) return;
 
                 var ccProvider = new BilibiliCcProvider(_bilibiliApi);
                 var started = await ccProvider.StartAsync("", data);
-                if (!IsCurrentSession(generation, bvid))
+                if (!IsCurrentSession(generation, videoKey))
                 {
                     await ccProvider.StopAsync();
                     return;
                 }
                 if (started)
                 {
-                    ActivateProvider(ccProvider, generation, bvid);
-                    Log.Information("SubtitleService: started API CC mode from intercepted data for bvid={Bvid}, {Count} items", bvid, items.Count);
+                    ActivateProvider(ccProvider, generation, videoKey);
+                    CurrentSubtitleData = data;
+                    Log.Information("SubtitleService: started API CC mode from intercepted data for {VideoKey}, {Count} items", videoKey, items.Count);
                 }
             }
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "SubtitleService: failed to replace with intercepted subtitle for {Bvid}", bvid);
+            Log.Warning(ex, "SubtitleService: failed to replace with intercepted subtitle for {VideoKey}", videoKey);
         }
     }
 

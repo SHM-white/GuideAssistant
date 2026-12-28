@@ -1,4 +1,4 @@
-using GuideAssistant.Models;
+﻿using GuideAssistant.Models;
 using GuideAssistant.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -47,7 +47,7 @@ public sealed partial class WebViewContainer : UserControl
 
                 webView2.EnsureCoreWebView2Async().Completed += (s, e) =>
                 {
-                    if (webView2.CoreWebView2 != null)
+                    if (WebViewHost.Children.Contains(webView2) && webView2.CoreWebView2 != null)
                     {
                         SetupWebView(webView2, t);
                         if (!string.IsNullOrEmpty(t.Url))
@@ -66,6 +66,8 @@ public sealed partial class WebViewContainer : UserControl
             wv.Visibility = Visibility.Visible;
             bool changedTab = !ReferenceEquals(_webView, wv);
             _webView = wv;
+            _tabManager.MarkTabActive(tab.Id);
+            _tabManager.MarkSuspended(tab.Id, false);
             if (changedTab)
             {
                 // Switching tabs does not generate NavigationCompleted on cached pages.
@@ -81,6 +83,8 @@ public sealed partial class WebViewContainer : UserControl
                 // CoreWebView2 not ready yet; update tab URL so completion handler uses it
                 tab.Url = url;
             }
+
+            ApplyBackgroundTabLifecycle();
         }
         catch (COMException ex) when (ex.HResult == unchecked((int)0x800F1000))
         {
@@ -105,6 +109,28 @@ public sealed partial class WebViewContainer : UserControl
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to load URL: {Url}", url);
+        }
+    }
+
+    private void ApplyBackgroundTabLifecycle()
+    {
+        if (_tabManager == null) return;
+
+        var decision = TabLifecyclePolicy.Evaluate(
+            _tabManager.GetTabSnapshots(), DateTimeOffset.UtcNow,
+            TimeSpan.FromMinutes(10), maxWarmBackgroundTabs: 4);
+
+        foreach (var id in decision.TabsToEvict)
+            RemoveWebView(id);
+
+        foreach (var id in decision.TabsToSuspend)
+        {
+            var wv = _tabManager.GetWebView(id);
+            if (wv?.CoreWebView2 is { IsDocumentPlayingAudio: false } core)
+            {
+                _ = core.TrySuspendAsync();
+                _tabManager.MarkSuspended(id, true);
+            }
         }
     }
 
@@ -137,6 +163,14 @@ window.__gv_player = {
         var v = document.querySelector('video') || document.querySelector('bpx-player video');
         if (v) v.currentTime = Math.max(0, v.currentTime - (s||10));
     },
+    seekTo: function(s) {
+        var v = document.querySelector('video') || document.querySelector('bpx-player video');
+        if (v && isFinite(s)) {
+            v.currentTime = Math.max(0, Math.min(v.duration || s, s));
+            return v.currentTime;
+        }
+        return null;
+    },
     volumeUp: function() {
         var v = document.querySelector('video') || document.querySelector('bpx-player video');
         if (v) v.volume = Math.min(1, v.volume + 0.1);
@@ -163,22 +197,36 @@ window.__gv_player = {
     return m ? m[1] : '';
   }
 
-  function sendSubtitle(text, bvid) {
-    try { chrome.webview.postMessage('__gv_subtitle_json:' + bvid + ':' + text); } catch(e) {}
+  function extractPage() {
+    try {
+      for (var entry of new URLSearchParams(location.search)) {
+        if (entry[0].toLowerCase() !== 'p') continue;
+        var value = entry[1].trim();
+        var page = parseInt(value, 10);
+        return /^[+-]?\d+$/.test(value) && page >= 1 && page <= 2147483647 ? page : 1;
+      }
+    } catch(e) {}
+    return 1;
+  }
+
+  function sendSubtitle(text, bvid, page) {
+    try { chrome.webview.postMessage('__gv_subtitle_json:' + bvid + '|p=' + page + ':' + text); } catch(e) {}
   }
 
   var origFetch = window.fetch;
   window.fetch = function() {
     var url = arguments[0] && typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url ? arguments[0].url : '');
+    if (url.indexOf('aisubtitle.hdslb.com') === -1) return origFetch.apply(this, arguments);
+
+    var bvid = extractBvid();
+    var page = extractPage();
     return origFetch.apply(this, arguments).then(function(response) {
-      if (url.indexOf('aisubtitle.hdslb.com') !== -1) {
-        try {
-          var clone = response.clone();
-          clone.text().then(function(text) {
-            sendSubtitle(text, extractBvid());
-          });
-        } catch(e) {}
-      }
+      try {
+        var clone = response.clone();
+        clone.text().then(function(text) {
+          sendSubtitle(text, bvid, page);
+        });
+      } catch(e) {}
       return response;
     });
   };
@@ -193,8 +241,10 @@ window.__gv_player = {
     var self = this;
     var url = self.__gv_url || '';
     if (url.indexOf('aisubtitle.hdslb.com') !== -1) {
+      var bvid = extractBvid();
+      var page = extractPage();
       self.addEventListener('load', function() {
-        try { sendSubtitle(self.responseText, extractBvid()); } catch(e) {}
+        try { sendSubtitle(self.responseText, bvid, page); } catch(e) {}
       });
     }
     return origSend.apply(this, arguments);
@@ -202,100 +252,112 @@ window.__gv_player = {
 })();";
         _ = wv.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(fetchInterceptScript);
 
-        // Inject CC subtitle DOM observer (handles Shadow DOM + body fallback, with debug logging)
+        // Inject a scoped CC observer that the DOM subtitle provider enables on demand
         var ccScript = @"
 (function() {
-  if (window.__gv_ccObserver) return;
-  window.__gv_ccObserver = true;
+  if (window.__gv_setDomCcEnabled) return;
+
+  var enabled = false;
+  var container = null;
+  var observer = null;
+  var frame = null;
+  var attachTimer = null;
   var lastText = '';
-  var debugTick = 0;
+  var textSelector = '.bpx-player-subtitle-panel-text';
 
-  function getPlayerBounds() {
-    var p = document.querySelector('bpx-player');
-    if (!p) return null;
-    return p.getBoundingClientRect();
+  function findContainer(root) {
+    var text = root.querySelector(textSelector);
+    if (text) return text.closest('.bpx-player-subtitle-wrap, .bpx-player-video-area') || text;
+    return root.querySelector('.bpx-player-subtitle-wrap') || root.querySelector('.bpx-player-video-area');
   }
 
-  function scanTree(root, plrRect) {
-    var matched = [];
-    var allCandidates = [];
-    var treeWalker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, function(el) {
-      var r = el.getBoundingClientRect();
-      if (r.width < 40 || r.height < 10) return NodeFilter.FILTER_SKIP;
-      var t = (el.textContent || '').trim();
-      if (t.length <= 1 || t.length >= 300) return NodeFilter.FILTER_SKIP;
-      allCandidates.push({text:t.substring(0,50), top:r.top.toFixed(0), bottom:r.bottom.toFixed(0), left:r.left.toFixed(0)});
-      if (plrRect) {
-        var bottomZone = plrRect.top + plrRect.height * 0.5;
-        if (r.top < bottomZone || r.bottom > plrRect.bottom + 2) return NodeFilter.FILTER_SKIP;
-        if (r.left < plrRect.left - 5 || r.right > plrRect.right + 5) return NodeFilter.FILTER_SKIP;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    });
-    var node;
-    while (node = treeWalker.nextNode()) {
-      matched.push((node.textContent || '').trim());
-    }
-    return { matched: matched, allCandidates: allCandidates };
-  }
-
-  function findSubtitleText() {
+  function resolveContainer() {
     var player = document.querySelector('bpx-player');
-    var plrRect = getPlayerBounds();
-    if (player && player.shadowRoot) {
-      var result = scanTree(player.shadowRoot, plrRect);
-      debugTick++;
-      if (debugTick % 3 === 0 && (result.matched.length > 0 || result.allCandidates.length > 0)) {
-        try {
-          chrome.webview.postMessage('__gv_debug:shadow matched=' + JSON.stringify(result.matched.slice(0,3)) + ' candidates=' + JSON.stringify(result.allCandidates.slice(0,5)));
-        } catch(e) {}
+    var shadow = player && player.shadowRoot;
+    if (shadow && findContainer(shadow)) return shadow;
+    return findContainer(document);
+  }
+
+  function readCaption() {
+    frame = null;
+    if (!enabled || document.hidden || !container) return;
+
+    var elements = container.nodeType === Node.ELEMENT_NODE && container.matches(textSelector)
+        ? [container]
+        : container.querySelectorAll(textSelector);
+    var lines = [];
+    for (var element of elements) {
+      var line = element.textContent.trim();
+      if (line) lines.push(line);
+    }
+    var text = lines.join(' ');
+    if (!text || text === lastText) return;
+
+    lastText = text;
+    try { chrome.webview.postMessage('__gv_cc:' + text); } catch(e) {}
+  }
+
+  function scheduleRead() {
+    if (enabled && !document.hidden && frame === null)
+      frame = requestAnimationFrame(readCaption);
+  }
+
+  function stopAttachTimer() {
+    if (attachTimer !== null) clearInterval(attachTimer);
+    attachTimer = null;
+  }
+
+  function disconnectObserver() {
+    if (observer) observer.disconnect();
+    observer = null;
+    container = null;
+  }
+
+  function stopWatching() {
+    disconnectObserver();
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    stopAttachTimer();
+  }
+
+  function attach() {
+    if (!enabled || document.hidden) return;
+
+    var target = resolveContainer();
+    if (target !== container) {
+      disconnectObserver();
+      if (target) {
+        container = target;
+        observer = new MutationObserver(scheduleRead);
+        observer.observe(container, { childList: true, subtree: true, characterData: true });
       }
-      if (result.matched.length > 0) return result.matched[result.matched.length - 1];
     }
-    // Fallback: scan document.body for subtitle-like elements
-    var bodyResult = scanTree(document.body, plrRect);
-    if (debugTick % 5 === 0 && bodyResult.matched.length > 0) {
-      try {
-        chrome.webview.postMessage('__gv_debug:body matched=' + JSON.stringify(bodyResult.matched.slice(0,3)));
-      } catch(e) {}
-    }
-    if (bodyResult.matched.length > 0) return bodyResult.matched[bodyResult.matched.length - 1];
-    return '';
-  }
 
-  function sendIfChanged(text) {
-    if (text && text !== lastText) {
-      lastText = text;
-      try { chrome.webview.postMessage('__gv_cc:' + text); } catch(e) {}
-      try { chrome.webview.postMessage('__gv_debug:cc_text=' + text); } catch(e) {}
+    if (container) {
+      stopAttachTimer();
+      scheduleRead();
+    } else if (attachTimer === null) {
+      attachTimer = setInterval(attach, 1000);
     }
   }
 
-  function observeShadow(shadow) {
-    if (!shadow || shadow.__gv_observed) return;
-    shadow.__gv_observed = true;
-    var obs = new MutationObserver(function() {
-      var t = findSubtitleText();
-      sendIfChanged(t);
-    });
-    obs.observe(shadow, {childList: true, subtree: true, characterData: true});
-  }
+  window.__gv_setDomCcEnabled = function(flag) {
+    enabled = !!flag;
+    if (enabled) {
+      attach();
+    } else {
+      stopWatching();
+      lastText = '';
+    }
+  };
 
-  // Also observe document body for non-shadow-DOM subtitle elements
-  var bodyObs = new MutationObserver(function() {
-    var t = findSubtitleText();
-    sendIfChanged(t);
+  window.addEventListener('popstate', attach);
+  window.addEventListener('hashchange', attach);
+  document.addEventListener('visibilitychange', function() {
+    if (!enabled) return;
+    if (document.hidden) stopWatching();
+    else attach();
   });
-  bodyObs.observe(document.body, {childList: true, subtree: true, characterData: true});
-
-  setInterval(function() {
-    var text = findSubtitleText();
-    sendIfChanged(text);
-    var player = document.querySelector('bpx-player');
-    if (player && player.shadowRoot) {
-      observeShadow(player.shadowRoot);
-    }
-  }, 500);
 })();";
         _ = wv.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(ccScript);
 
@@ -330,6 +392,20 @@ window.__gv_player = {
                 LoadingStateChanged?.Invoke(true);
         };
 
+        wv.CoreWebView2.SourceChanged += (s, e) =>
+        {
+            if (e.IsNewDocument) return;
+
+            var url = wv.CoreWebView2.Source ?? "";
+            var bvid = BilibiliApi.ExtractBvid(url);
+            if (bvid == null || bvid != BilibiliApi.ExtractBvid(tab.Url) ||
+                BilibiliApi.ExtractPartNumber(url) == BilibiliApi.ExtractPartNumber(tab.Url)) return;
+
+            tab.Url = url;
+            if (wv == _webView)
+                UrlChanged?.Invoke(url);
+        };
+
         wv.CoreWebView2.NavigationCompleted += (s, e) =>
         {
             tab.IsLoading = false;
@@ -343,7 +419,7 @@ window.__gv_player = {
             tab.CanGoBack = wv.CoreWebView2.CanGoBack;
             tab.CanGoForward = wv.CoreWebView2.CanGoForward;
 
-            // Fire URL change only on real navigations (not pushState/hash changes)
+            // Update the URL after a document navigation
             var sourceUrl = wv.Source?.ToString() ?? "";
             tab.Url = sourceUrl;
             if (wv == _webView)
@@ -351,6 +427,17 @@ window.__gv_player = {
         };
 
         Log.Information("WebView2 initialized for tab: {Id}", tab.Id);
+    }
+
+    public async Task SeekVideoAsync(double seconds)
+    {
+        if (_webView?.CoreWebView2 == null || double.IsNaN(seconds) || double.IsInfinity(seconds)) return;
+        var clamped = Math.Max(0, seconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        try
+        {
+            await _webView.CoreWebView2.ExecuteScriptAsync($"window.__gv_player && window.__gv_player.seekTo({clamped})");
+        }
+        catch (Exception ex) { Log.Debug(ex, "WebViewContainer: seek failed ({Seconds}s)", seconds); }
     }
 
     public async Task<string> ExecuteScript(string script)
@@ -419,5 +506,7 @@ window.__gv_player = {
         }
         if (_webView == wv)
             _webView = null;
+
+        _tabManager?.InvalidateWebViewCache(tabId);
     }
 }

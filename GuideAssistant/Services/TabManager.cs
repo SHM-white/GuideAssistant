@@ -8,6 +8,8 @@ namespace GuideAssistant.Services;
 public partial class TabManager : ObservableObject
 {
     private readonly Dictionary<string, Microsoft.UI.Xaml.Controls.WebView2> _webViewCache = new();
+    private readonly Dictionary<string, DateTimeOffset> _lastActiveUtc = new();
+    private readonly HashSet<string> _suspendedTabs = new();
 
     public ObservableCollection<TabItem> Tabs { get; } = new();
 
@@ -28,6 +30,7 @@ public partial class TabManager : ObservableObject
             Url = url ?? "https://www.bilibili.com"
         };
         Tabs.Add(tab);
+        MarkTabActive(tab.Id);
         ActiveTab = tab;
         return tab;
     }
@@ -43,6 +46,8 @@ public partial class TabManager : ObservableObject
             _webViewCache.Remove(tabId);
         }
 
+        _lastActiveUtc.Remove(tabId);
+        _suspendedTabs.Remove(tabId);
         Tabs.Remove(tab);
 
         if (Tabs.Count == 0)
@@ -81,6 +86,37 @@ public partial class TabManager : ObservableObject
             try { wv.Close(); } catch { }
             _webViewCache.Remove(tabId);
         }
+
+        _suspendedTabs.Remove(tabId);
+    }
+
+    public void MarkTabActive(string tabId) => _lastActiveUtc[tabId] = DateTimeOffset.UtcNow;
+
+    public void MarkSuspended(string tabId, bool suspended)
+    {
+        if (suspended)
+            _suspendedTabs.Add(tabId);
+        else
+            _suspendedTabs.Remove(tabId);
+    }
+
+    public IReadOnlyList<TabActivitySnapshot> GetTabSnapshots()
+    {
+        var snapshots = new List<TabActivitySnapshot>(_webViewCache.Count);
+        foreach (var tab in Tabs)
+        {
+            if (!_webViewCache.TryGetValue(tab.Id, out var wv))
+                continue;
+
+            snapshots.Add(new TabActivitySnapshot(
+                tab.Id,
+                _lastActiveUtc.GetValueOrDefault(tab.Id),
+                tab.Id == ActiveTab?.Id,
+                wv.CoreWebView2?.IsDocumentPlayingAudio ?? false,
+                _suspendedTabs.Contains(tab.Id)));
+        }
+
+        return snapshots;
     }
 
     public void NavigateCurrentTab(string url)
@@ -117,5 +153,7 @@ public partial class TabManager : ObservableObject
             try { wv.Close(); } catch { }
         }
         _webViewCache.Clear();
+        _lastActiveUtc.Clear();
+        _suspendedTabs.Clear();
     }
 }

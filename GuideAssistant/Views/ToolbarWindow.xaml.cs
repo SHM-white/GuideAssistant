@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Serilog;
 using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.Messaging;
 
 namespace GuideAssistant.Views;
 
@@ -16,7 +17,10 @@ public sealed partial class ToolbarWindow : Window
     private readonly ToolbarViewModel _viewModel;
     private readonly TabManager _tabManager;
     private readonly BookmarkService _bookmarkService;
+    private readonly SubtitleService _subtitleService;
     private readonly GameDetector _gameDetector;
+    private readonly SettingsService _settings;
+    private readonly WindowManager _windowManager;
     private bool _suppressSelectionChanged;
     private bool _allowClose;
 
@@ -32,20 +36,29 @@ public sealed partial class ToolbarWindow : Window
         ToolbarViewModel viewModel,
         TabManager tabManager,
         BookmarkService bookmarkService,
-        GameDetector gameDetector)
+        SubtitleService subtitleService,
+        GameDetector gameDetector, SettingsService settings, WindowManager windowManager)
     {
         InitializeComponent();
 
         _viewModel = viewModel;
         _tabManager = tabManager;
         _bookmarkService = bookmarkService;
+        _subtitleService = subtitleService;
         _gameDetector = gameDetector;
+        _settings = settings;
+        _windowManager = windowManager;
+        BookmarkGrouping.SelectedIndex = settings.Get("bookmarks.grouping") == "folder" ? 1 : 0;
 
         InitializeWindow();
         InitializeTabList();
         InitializeNavBar();
         InitializeBookmarksPanel();
+        SubtitleSearchBox.TextChanged += SubtitleSearchBox_TextChanged;
+        SubtitleDirectionOnlyCheck.Checked += SubtitleDirectionOnlyCheck_Changed;
+        SubtitleDirectionOnlyCheck.Unchecked += SubtitleDirectionOnlyCheck_Changed;
         WireViewModelEvents();
+        WeakReferenceMessenger.Default.Register<SaveWindowStatesMessage>(this, (_, _) => SaveWindowState());
     }
 
     private void InitializeWindow()
@@ -55,18 +68,27 @@ public sealed partial class ToolbarWindow : Window
         titleBar.ButtonBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
         titleBar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = 800, Height = 320 });
+        var saved = _windowManager.LoadState("ToolbarWindow");
+        // The legacy seed describes an old 40px toolbar, not this tool window.
+        if (saved is { Width: >= 320, Height: >= 200 })
+            ApplyWorkspaceBounds((int)saved.X, (int)saved.Y, (int)saved.Width, (int)saved.Height);
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         if (presenter != null) presenter.IsAlwaysOnTop = true;
 
         AppWindow.Closing += (sender, args) =>
         {
+            SaveWindowState();
             if (_allowClose) return;
             args.Cancel = true;
             AppWindow.Hide();
             Log.Information("ToolbarWindow hidden to tray");
         };
 
-        Closed += (s, e) => Log.Information("ToolbarWindow closed");
+        Closed += (s, e) =>
+        {
+            WeakReferenceMessenger.Default.UnregisterAll(this);
+            Log.Information("ToolbarWindow closed");
+        };
         Log.Information("ToolbarWindow initialized");
     }
 
@@ -83,6 +105,23 @@ public sealed partial class ToolbarWindow : Window
 
         _bookmarkService.BookmarksChanged += () =>
             DispatcherQueue.TryEnqueue(RefreshBookmarksPanel);
+    }
+
+    public void ApplyWorkspaceBounds(int x, int y, int width, int height)
+    {
+        var bounds = _windowManager.ClampToVisibleMonitors(x, y, width, height);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+    }
+
+    private void SaveWindowState()
+    {
+        var position = AppWindow.Position;
+        var size = AppWindow.Size;
+        _windowManager.SaveState(new WindowState
+        {
+            WindowName = "ToolbarWindow", X = position.X, Y = position.Y,
+            Width = size.Width, Height = size.Height, Opacity = 1, IsAlwaysOnTop = true
+        });
     }
 
     // ── Tab List ─────────────────────────────────────────
@@ -184,6 +223,58 @@ public sealed partial class ToolbarWindow : Window
     }
 
     // ── Bookmarks Panel ──────────────────────────────────
+
+    private void ModeBookmarksBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ModeBookmarksBtn.IsChecked = true;
+        ModeSubtitleBtn.IsChecked = false;
+        BookmarksPanel.Visibility = Visibility.Visible;
+        SubtitleSearchPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void ModeSubtitleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ModeBookmarksBtn.IsChecked = false;
+        ModeSubtitleBtn.IsChecked = true;
+        BookmarksPanel.Visibility = Visibility.Collapsed;
+        SubtitleSearchPanel.Visibility = Visibility.Visible;
+        RefreshSubtitleSearch();
+    }
+
+    private void SubtitleSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        RefreshSubtitleSearch();
+
+    private void SubtitleDirectionOnlyCheck_Changed(object sender, RoutedEventArgs e) =>
+        RefreshSubtitleSearch();
+
+    private void RefreshSubtitleSearch()
+    {
+        var query = SubtitleSearchBox.Text;
+        bool directionOnly = SubtitleDirectionOnlyCheck.IsChecked == true;
+        var hits = _subtitleService.SearchCurrentSubtitles(query, 50, directionOnly);
+        SubtitleResultsList.ItemsSource = hits.Select(hit => new SubtitleSearchResultItem
+        {
+            FromSeconds = hit.FromSeconds,
+            TimeLabel = TimeSpan.FromSeconds(Math.Max(0, hit.FromSeconds))
+                .ToString(hit.FromSeconds >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss"),
+            Content = hit.Content,
+            DirectionBadge = hit.Direction is { } direction ? $"[{direction.Label} {direction.Angle:0.#}°]" : "",
+            ContextSnippet = hit.ContextSnippet
+        }).ToList();
+
+        if (_subtitleService.CurrentSubtitleData == null)
+            SubtitleSearchStatus.Text = "当前无 API 字幕数据";
+        else if (string.IsNullOrWhiteSpace(query) && !directionOnly)
+            SubtitleSearchStatus.Text = "请输入关键词或勾选「仅方位」";
+        else
+            SubtitleSearchStatus.Text = $"共 {hits.Count} 条匹配（点击跳转播放）";
+    }
+
+    private void SubtitleResultsList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is SubtitleSearchResultItem item)
+            WeakReferenceMessenger.Default.Send(new SeekVideoMessage(item.FromSeconds));
+    }
 
     private void InitializeBookmarksPanel() => RefreshBookmarksPanel();
 
@@ -314,6 +405,7 @@ public sealed partial class ToolbarWindow : Window
 
     private void BookmarkGrouping_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        _settings?.Set("bookmarks.grouping", BookmarkGrouping.SelectedIndex == 1 ? "folder" : "game");
         if (_viewModel != null) RefreshBookmarksPanel();
     }
 
@@ -529,4 +621,13 @@ public sealed partial class ToolbarWindow : Window
         }
         return null;
     }
+}
+
+public sealed class SubtitleSearchResultItem
+{
+    public double FromSeconds { get; init; }
+    public string TimeLabel { get; init; } = "";
+    public string Content { get; init; } = "";
+    public string DirectionBadge { get; init; } = "";
+    public string ContextSnippet { get; init; } = "";
 }

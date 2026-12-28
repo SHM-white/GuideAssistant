@@ -1,3 +1,4 @@
+﻿using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using Serilog;
@@ -9,7 +10,7 @@ public class BilibiliApi
     private readonly HttpClient _http;
     private string? _cookieHeader;
 
-    // Intercepted subtitle data from WebView2 fetch interceptor (keyed by bvid)
+    // Intercepted subtitle data from WebView2 fetch interceptor (keyed by bvid and part)
     private static readonly Dictionary<string, SubtitleData> InterceptedCache = new();
 
     public BilibiliApi()
@@ -31,8 +32,11 @@ public class BilibiliApi
     }
 
     /// <summary>Store subtitle data intercepted from WebView2 fetch/XHR.</summary>
-    public static void CacheInterceptedSubtitle(string bvid, string jsonBody)
+    public static void CacheInterceptedSubtitle(string bvid, string jsonBody, int page = 1)
     {
+        var normalizedPage = Math.Max(1, page);
+        var key = BuildVideoKey(bvid, normalizedPage);
+
         try
         {
             using var doc = JsonDocument.Parse(jsonBody);
@@ -49,13 +53,21 @@ public class BilibiliApi
             }
             lock (InterceptedCache)
             {
-                InterceptedCache[bvid] = new SubtitleData { Items = items };
+                InterceptedCache[key] = new SubtitleData { Page = normalizedPage, Items = items };
             }
-            Log.Information("BilibiliApi: intercepted subtitle cached for bvid={Bvid}, {Count} items", bvid, items.Count);
+            Log.Information("BilibiliApi: intercepted subtitle cached for {VideoKey}, {Count} items", key, items.Count);
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "BilibiliApi: failed to parse intercepted subtitle for {Bvid}", bvid);
+            Log.Warning(ex, "BilibiliApi: failed to parse intercepted subtitle for {VideoKey}", key);
+        }
+    }
+
+    public static SubtitleData? GetInterceptedSubtitle(string bvid, int page = 1)
+    {
+        lock (InterceptedCache)
+        {
+            return InterceptedCache.GetValueOrDefault(BuildVideoKey(bvid, page));
         }
     }
 
@@ -66,14 +78,15 @@ public class BilibiliApi
             var bvid = ExtractBvid(url);
             if (bvid == null) return null;
 
+            var page = ExtractPartNumber(url);
+            var videoKey = BuildVideoKey(bvid, page);
+
             // Check intercepted cache first (data captured from WebView2 fetch)
-            lock (InterceptedCache)
+            var cached = GetInterceptedSubtitle(bvid, page);
+            if (cached != null)
             {
-                if (InterceptedCache.TryGetValue(bvid, out var cached))
-                {
-                    Log.Information("BilibiliApi: using intercepted subtitle for bvid={Bvid}, {Count} items", bvid, cached.Items.Count);
-                    return cached;
-                }
+                Log.Information("BilibiliApi: using intercepted subtitle for {VideoKey}, {Count} items", videoKey, cached.Items.Count);
+                return cached;
             }
 
             // Get video info
@@ -81,17 +94,17 @@ public class BilibiliApi
             var response = await _http.GetStringAsync(apiUrl);
             using var doc = JsonDocument.Parse(response);
             var data = doc.RootElement.GetProperty("data");
-            if (!data.TryGetProperty("cid", out var cidEl))
+            var cid = ResolvePageCid(data, page);
+            if (!cid.HasValue)
             {
-                Log.Warning("BilibiliApi: no cid in response for {Bvid}", bvid);
+                Log.Warning("BilibiliApi: no cid in response for {VideoKey}", videoKey);
                 return null;
             }
-            var cid = cidEl.GetInt64();
             var aid = data.TryGetProperty("aid", out var aidEl) ? aidEl.GetInt64() : 0L;
-            Log.Information("BilibiliApi: bvid={Bvid} aid={Aid} cid={Cid}", bvid, aid, cid);
+            Log.Information("BilibiliApi: video={VideoKey} aid={Aid} cid={Cid}", videoKey, aid, cid.Value);
 
             // Get player info (subtitles) — use wbi/v2 endpoint which is more stable
-            var playerUrl = $"https://api.bilibili.com/x/player/wbi/v2?aid={aid}&cid={cid}";
+            var playerUrl = $"https://api.bilibili.com/x/player/wbi/v2?aid={aid}&cid={cid.Value}";
             var playerResponse = await _http.GetStringAsync(playerUrl);
             using var playerDoc = JsonDocument.Parse(playerResponse);
             var playerData = playerDoc.RootElement.GetProperty("data");
@@ -184,7 +197,7 @@ public class BilibiliApi
             Log.Information("BilibiliApi: {Count} subtitle items loaded, preview: {Preview}",
                 items.Count, string.Join(" | ", preview));
 
-            return new SubtitleData { Items = items };
+            return new SubtitleData { Page = page, Cid = cid.Value, Language = lan, Items = items };
         }
         catch (Exception ex)
         {
@@ -193,21 +206,73 @@ public class BilibiliApi
         }
     }
 
+    public static int ExtractPartNumber(string url)
+    {
+        var fragmentIndex = url.IndexOf('#');
+        var query = fragmentIndex >= 0 ? url[..fragmentIndex] : url;
+        var queryIndex = query.IndexOf('?');
+        var firstSeparator = query.IndexOfAny(new[] { '=', '&' });
+        var isBareQuery = firstSeparator >= 0 &&
+                          (queryIndex < 0 || firstSeparator < queryIndex) &&
+                          query[..firstSeparator].IndexOfAny(new[] { ':', '/' }) < 0;
+        if (!isBareQuery)
+        {
+            if (queryIndex < 0) return 1;
+            query = query[(queryIndex + 1)..];
+        }
+
+        foreach (var parameter in query.Split('&'))
+        {
+            var separator = parameter.IndexOf('=');
+            var name = separator >= 0 ? parameter[..separator] : parameter;
+            if (!string.Equals(WebUtility.UrlDecode(name), "p", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            return separator >= 0 &&
+                   int.TryParse(WebUtility.UrlDecode(parameter[(separator + 1)..]), out var page) &&
+                   page >= 1 ? page : 1;
+        }
+
+        return 1;
+    }
+
+    public static string BuildVideoKey(string bvid, int page) => $"{bvid}#p{Math.Max(1, page)}";
+
+    public static string BuildSubtitleCacheKey(string bvid, int page, long? cid = null, string? lang = null)
+    {
+        var key = BuildVideoKey(bvid, page);
+        if (cid is > 0)
+            key += $"|cid={cid.Value}";
+        if (!string.IsNullOrWhiteSpace(lang))
+            key += $"|lan={lang.Trim().ToLowerInvariant()}";
+        return key;
+    }
+
+    public static long? ResolvePageCid(JsonElement viewData, int page)
+    {
+        var targetPage = Math.Max(1, page);
+        if (viewData.ValueKind != JsonValueKind.Object) return null;
+
+        if (viewData.TryGetProperty("pages", out var pages) && pages.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var part in pages.EnumerateArray())
+            {
+                if (part.ValueKind == JsonValueKind.Object &&
+                    part.TryGetProperty("page", out var pageEl) && pageEl.ValueKind == JsonValueKind.Number &&
+                    pageEl.TryGetInt32(out var partNumber) && partNumber == targetPage &&
+                    part.TryGetProperty("cid", out var partCid) && partCid.ValueKind == JsonValueKind.Number &&
+                    partCid.TryGetInt64(out var cid))
+                    return cid;
+            }
+        }
+
+        return viewData.TryGetProperty("cid", out var cidEl) && cidEl.ValueKind == JsonValueKind.Number &&
+               cidEl.TryGetInt64(out var defaultCid) ? defaultCid : null;
+    }
+
     public static string? ExtractBvid(string url)
     {
         var match = System.Text.RegularExpressions.Regex.Match(url, @"BV[a-zA-Z0-9_]{8,}");
         return match.Success ? match.Value : null;
     }
-}
-
-public class SubtitleData
-{
-    public List<SubtitleItem> Items { get; set; } = new();
-}
-
-public class SubtitleItem
-{
-    public double From { get; set; }
-    public double To { get; set; }
-    public string Content { get; set; } = string.Empty;
 }
