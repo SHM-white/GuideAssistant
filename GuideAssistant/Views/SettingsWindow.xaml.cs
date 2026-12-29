@@ -306,6 +306,39 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void CopyHotkeysMd_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var markdown = new System.Text.StringBuilder();
+            markdown.AppendLine("| 动作 | 快捷键 |");
+            markdown.AppendLine("| --- | --- |");
+            foreach (var row in _viewModel.HotkeyRows)
+            {
+                markdown.AppendLine($"| {EscapeMarkdownCell(row.DisplayName)} | {EscapeMarkdownCell(row.CurrentBinding)} |");
+            }
+
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(markdown.ToString());
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            ShowHotkeyProfileStatus(InfoBarSeverity.Success, "当前热键方案已复制为 Markdown 表格。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Hotkey profile Markdown copy failed");
+            ShowHotkeyProfileStatus(InfoBarSeverity.Error, $"复制热键摘要失败：{ex.Message}");
+        }
+
+        static string EscapeMarkdownCell(string? value) => (value ?? string.Empty)
+            .Replace("\\", "\\\\")
+            .Replace("|", "\\|")
+            .Replace("`", "\\`")
+            .Replace("\r\n", " ")
+            .Replace('\r', ' ')
+            .Replace('\n', ' ');
+    }
+
     private void ShowHotkeyProfileStatus(InfoBarSeverity severity, string message)
     {
         HotkeyProfileStatusBar.Severity = severity;

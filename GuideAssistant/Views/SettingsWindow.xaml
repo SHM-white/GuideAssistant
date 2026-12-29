@@ -38,6 +38,8 @@
                                     Click="ResetGameHotkeys_Click" />
                             <Button x:Name="ExportHotkeysButton" Content="导出热键" Click="ExportHotkeys_Click" />
                             <Button x:Name="ImportHotkeysButton" Content="导入合并" Click="ImportHotkeys_Click" />
+                            <Button x:Name="CopyHotkeysMdButton" Content="复制 MD" Click="CopyHotkeysMd_Click"
+                                    ToolTipService.ToolTip="复制当前热键方案为 Markdown 表格" />
                         </StackPanel>
                         <TextBlock x:Name="HotkeyScopeHint" FontSize="12" Opacity="0.7"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />
