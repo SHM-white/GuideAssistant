@@ -942,3 +942,76 @@ static void TestWorkspaceLayoutService()
 
 TestWorkspaceLayoutService();
 Console.WriteLine("Workspace layout service tests passed.");
+
+static void TestHotkeyConflictAnalyzer()
+{
+    Expect(HotkeyConflictAnalyzer.NormalizeChord(" win + SHift + cTrL + aLt + f ") == "Ctrl+Alt+Shift+Win+F" &&
+        HotkeyConflictAnalyzer.NormalizeChord("Alt + Control + DELETE") == "Ctrl+Alt+Del",
+        true, "hotkey chords normalize spacing, casing, and modifier order");
+
+    var profile = new HotkeyProfile
+    {
+        Bindings =
+        [
+            new() { ActionName = "security", DisplayText = "alt + ctrl + del" },
+            new() { ActionName = "lock", DisplayText = "win+l" },
+            new() { ActionName = "close", DisplayText = "alt+f4" },
+            new() { ActionName = "switch", DisplayText = " alt + tab " },
+            new() { ActionName = "desktop", DisplayText = "win+d" },
+            new() { ActionName = "run", DisplayText = "win+r" },
+            new() { ActionName = "find", DisplayText = "CTRL+f" },
+            new() { ActionName = "search", DisplayText = " ctrl + F " },
+            new() { ActionName = "quick", DisplayText = " f " },
+            new() { ActionName = "alternate", DisplayText = "shift+f" },
+            new() { ActionName = "unset", DisplayText = "  " },
+            new() { ActionName = "missing-key", DisplayText = "Ctrl+ " },
+            new() { ActionName = "unrelated", DisplayText = "Ctrl+L" }
+        ]
+    };
+    var report = HotkeyConflictAnalyzer.Analyze(profile);
+    Expect(report is { BindingCount: 13, DuplicateChordCount: 1, OsReservedCount: 6, ShadowingCount: 2 },
+        true, "hotkey report counts bindings, distinct chords, and shadowing pairs");
+
+    var reserved = report.Advisories.Where(advisory => advisory.Code == "OS_RESERVED").ToArray();
+    Expect(reserved.Where(advisory => advisory.Severity == HotkeyAdvisorySeverity.Critical)
+            .Select(advisory => advisory.Chord).SequenceEqual(["Ctrl+Alt+Del", "Win+L"]) &&
+        reserved.Where(advisory => advisory.Severity == HotkeyAdvisorySeverity.Warning)
+            .Select(advisory => advisory.Chord).SequenceEqual(["Alt+F4", "Alt+Tab", "Win+D", "Win+R"]),
+        true, "all six Windows shortcuts have the expected severity");
+
+    var duplicate = report.Advisories.Single(advisory => advisory.Code == "DUPLICATE_CHORD");
+    Expect(duplicate is { Severity: HotkeyAdvisorySeverity.Info, Chord: "Ctrl+F" } &&
+        duplicate.Actions.SequenceEqual(["find", "search"]), true, "legal duplicate lists every action");
+
+    var shadowing = report.Advisories.Where(advisory => advisory.Code == "MODIFIER_SHADOWING").ToArray();
+    Expect(shadowing.All(advisory => advisory.Severity == HotkeyAdvisorySeverity.Warning) &&
+        shadowing.Single(advisory => advisory.Chord == "Ctrl+F").Actions.SequenceEqual(["quick", "find", "search"]) &&
+        shadowing.Single(advisory => advisory.Chord == "Shift+F").Actions.SequenceEqual(["quick", "alternate"]),
+        true, "each modified chord warns about its shared single key and lists the affected actions");
+
+    var empty = report.Advisories.Where(advisory => advisory.Code == "EMPTY_BINDING").ToArray();
+    Expect(empty.All(advisory => advisory is { Severity: HotkeyAdvisorySeverity.Warning, Chord: "" }) &&
+        empty.Select(advisory => advisory.Actions.Single()).SequenceEqual(["unset", "missing-key"]),
+        true, "blank chords and chords without a base key warn for each binding");
+
+    var markdown = HotkeyConflictAnalyzer.FormatMarkdown(report);
+    Expect(markdown.StartsWith("# Hotkey Audit", StringComparison.Ordinal) && markdown.Contains("**Bindings** 13") &&
+        markdown.Contains("**Info** `DUPLICATE_CHORD` `Ctrl+F`") && markdown.Contains("find, search") &&
+        markdown.Contains("(empty)"), true, "Markdown shows the summary, advisory details, and actions");
+    Expect(HotkeyConflictAnalyzer.FormatMarkdown(HotkeyConflictAnalyzer.Analyze(new HotkeyProfile()))
+        .Contains("No advisories."), true, "Markdown describes an empty report");
+
+    using var json = JsonDocument.Parse(HotkeyConflictAnalyzer.ToJson(report));
+    var root = json.RootElement;
+    var serializedAdvisories = root.GetProperty("Advisories");
+    var serializedDuplicate = serializedAdvisories.EnumerateArray()
+        .Single(advisory => advisory.GetProperty("Code").GetString() == "DUPLICATE_CHORD");
+    Expect(root.GetProperty("BindingCount").GetInt32() == 13 && serializedAdvisories.GetArrayLength() == 11 &&
+        serializedDuplicate.GetProperty("Severity").GetString() == "Info" &&
+        serializedDuplicate.GetProperty("Chord").GetString() == "Ctrl+F" &&
+        serializedDuplicate.GetProperty("Actions").EnumerateArray().Select(action => action.GetString())
+            .SequenceEqual(["find", "search"]), true, "JSON serializes report counts, named severity, chord, and actions");
+}
+
+TestHotkeyConflictAnalyzer();
+Console.WriteLine("Hotkey conflict analyzer tests passed.");

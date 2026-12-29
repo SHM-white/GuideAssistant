@@ -11,6 +11,7 @@
     <Compile Include="../../GuideAssistant/Services/GameDirectionLexicon.cs" Link="GameDirectionLexicon.cs" />
     <Compile Include="../../GuideAssistant/Services/DirectionService.cs" Link="DirectionService.cs" />
     <Compile Include="../../GuideAssistant/Services/HotkeyProfileMerger.cs" Link="HotkeyProfileMerger.cs" />
+    <Compile Include="../../GuideAssistant/Services/HotkeyConflictAnalyzer.cs" Link="HotkeyConflictAnalyzer.cs" />
     <Compile Include="../../GuideAssistant/Models/HotkeyProfile.cs" Link="HotkeyProfile.cs" />
     <Compile Include="../../GuideAssistant/Models/SubtitleModels.cs" Link="SubtitleModels.cs" />
     <Compile Include="../../GuideAssistant/Models/VideoChapter.cs" Link="VideoChapter.cs" />
