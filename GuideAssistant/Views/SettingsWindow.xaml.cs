@@ -388,6 +388,7 @@ public sealed partial class SettingsWindow : Window
     private void SetBackupBusy(bool busy)
     {
         ExportDataButton.IsEnabled = ImportDataButton.IsEnabled = !busy;
+        ValidateBackupButton.IsEnabled = !busy;
         CancelImportButton.IsEnabled = !busy && _backups.HasPendingImport;
     }
 
@@ -412,6 +413,35 @@ public sealed partial class SettingsWindow : Window
         {
             Log.Warning(ex, "Export failed");
             ShowBackupResult($"导出失败：{ex.Message}", true);
+        }
+        finally { SetBackupBusy(false); }
+    }
+
+    private async void ValidateBackup_Click(object sender, RoutedEventArgs e)
+    {
+        SetBackupBusy(true);
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+
+            var snapshot = await Task.Run(() => _backups.ValidateSnapshot(file.Path));
+            var totalRows = snapshot.Tables.Values.Sum(table => (long)table.Rows.Count);
+            ShowBackupResult($"备份包校验通过。格式 {snapshot.Format}，版本 {snapshot.Version}，" +
+                $"创建时间 {snapshot.CreatedAt:yyyy-MM-dd HH:mm:ss zzz}，共 {snapshot.Tables.Count} 张表、{totalRows} 行数据。");
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            Log.Warning(ex, "Backup validation failed");
+            ShowBackupResult("备份包校验失败。文件不是有效的备份 JSON，请选择 GuideAssistant 导出的备份。", true);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Backup validation failed");
+            ShowBackupResult($"备份包校验失败：{ex.Message}", true);
         }
         finally { SetBackupBusy(false); }
     }

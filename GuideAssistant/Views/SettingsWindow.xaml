@@ -106,6 +106,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="ExportDataButton" Content="导出备份…" Click="ExportData_Click" />
                             <Button x:Name="ImportDataButton" Content="导入备份…" Click="ImportData_Click" />
+                            <Button x:Name="ValidateBackupButton" Content="校验备份包" Click="ValidateBackup_Click" />
                         </StackPanel>
                         <TextBlock Text="导入将在下次启动时替换当前数据，并自动保留导入前的备份。导入前备份不参与自动清理。"
                                    TextWrapping="Wrap" FontSize="12" Opacity="0.7" />

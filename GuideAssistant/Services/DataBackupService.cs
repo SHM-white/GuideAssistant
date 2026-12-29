@@ -48,10 +48,16 @@ public sealed class DataBackupService(Database database, SettingsService setting
         WriteSnapshot(path, snapshot);
     }
 
-    public void PrepareImport(string path)
+    public BackupSnapshot ValidateSnapshot(string path)
     {
         var snapshot = ReadSnapshot(path);
         Validate(snapshot);
+        return snapshot;
+    }
+
+    public void PrepareImport(string path)
+    {
+        var snapshot = ValidateSnapshot(path);
         WriteSnapshot(PendingPath, snapshot);
     }
 
