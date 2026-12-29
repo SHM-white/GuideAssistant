@@ -773,3 +773,113 @@ void TestDatabaseMigrationValidator()
 
 TestDatabaseMigrationValidator();
 Console.WriteLine("Database migration validator tests passed.");
+
+static void TestAudioPipelineCoordinator()
+{
+    using var coordinator = new AudioPipelineCoordinator(maxQueuedFrames: 2);
+    var monoFormat = new AudioFormatSpec(16000, 1, 16, false);
+    byte[] first = [1, 0];
+    byte[] second = [2, 0];
+    byte[] third = [3, 0];
+
+    Expect(!coordinator.SubmitRawAudio(first, first.Length, out var unconfigured) && unconfigured is null &&
+        coordinator.GetStats() is { FramesSubmitted: 1, FramesEnqueued: 0, QueuedFrames: 0 },
+        true, "submissions before format configuration are counted and rejected");
+
+    coordinator.ConfigureFormat(new AudioFormatSpec(48000, 2, 32, true));
+    var stereo = new byte[3 * 2 * sizeof(float)];
+    Expect(coordinator.SubmitRawAudio(stereo, stereo.Length, out var resampled) && resampled is { Length: sizeof(short) },
+        true, "48 kHz stereo float32 is accepted and resampled to 16 kHz mono PCM16");
+    coordinator.ConfigureFormat(new AudioFormatSpec(48000, 2, 32, true));
+    Expect(coordinator.GetStats() is { FormatTransitions: 1, QueuedFrames: 1 },
+        true, "configuring an equal format preserves queued audio and the transition count");
+    coordinator.ConfigureFormat(monoFormat);
+    Expect(coordinator.CurrentFormat == monoFormat && coordinator.GetStats() is { FormatTransitions: 2, QueuedFrames: 0 } &&
+        !coordinator.TryDequeueResampled(out _), true, "changing format flushes the queue and counts the transition");
+
+    Expect(coordinator.SubmitRawAudio(first, first.Length, out _), true, "PCM16 audio is queued before pausing");
+    coordinator.SetPlaybackState(true);
+    Expect(coordinator.IsPaused && coordinator.GetStats() is { IsPaused: true, QueuedFrames: 0 } &&
+        !coordinator.TryDequeueResampled(out _), true, "pausing clears queued audio");
+    Expect(!coordinator.SubmitRawAudio(first, first.Length, out var paused) && paused is null,
+        true, "new audio is rejected while paused");
+    coordinator.SetPlaybackState(false);
+    Expect(!coordinator.IsPaused && coordinator.SubmitRawAudio(first, first.Length, out var resumed) &&
+        resumed is not null && resumed.SequenceEqual(first), true, "resuming accepts new PCM16 audio");
+
+    Expect(coordinator.SubmitRawAudio(second, second.Length, out _) &&
+        coordinator.SubmitRawAudio(third, third.Length, out _), true, "the bounded queue accepts the newest frames");
+    Expect(coordinator.GetStats() is { FramesDropped: 1, QueuedFrames: 2 } &&
+        coordinator.TryDequeueResampled(out var oldest) && oldest.SequenceEqual(second) &&
+        coordinator.TryDequeueResampled(out var newest) && newest.SequenceEqual(third) &&
+        !coordinator.TryDequeueResampled(out _), true, "overflow drops the oldest frame and preserves FIFO order");
+
+    var initialToken = coordinator.CurrentToken;
+    coordinator.SubmitRawAudio(first, first.Length, out _);
+    var startedToken = coordinator.BeginGeneration();
+    Expect(initialToken.IsCancellationRequested && !startedToken.IsCancellationRequested &&
+        coordinator.CurrentToken == startedToken &&
+        coordinator.GetStats() is { Generation: 1, GenerationRestarts: 1, QueuedFrames: 0 },
+        true, "beginning a generation cancels the previous token and flushes queued audio");
+
+    coordinator.SubmitRawAudio(first, first.Length, out _);
+    coordinator.CancelCurrentGeneration();
+    var afterCancel = coordinator.CurrentToken;
+    Expect(startedToken.IsCancellationRequested && !afterCancel.IsCancellationRequested &&
+        coordinator.GetStats() is { Generation: 2, GenerationRestarts: 2, QueuedFrames: 0 },
+        true, "cancelling the current generation advances the generation and flushes queued audio");
+
+    coordinator.SubmitRawAudio(first, first.Length, out _);
+    coordinator.OnSeek();
+    Expect(afterCancel.IsCancellationRequested && !coordinator.CurrentToken.IsCancellationRequested &&
+        coordinator.CurrentGeneration == 3 &&
+        coordinator.GetStats() is { Generation: 3, GenerationRestarts: 3, QueuedFrames: 0 },
+        true, "seeking cancels the previous token and starts a fresh generation with an empty queue");
+}
+
+static void TestAudioPipelineConcurrency()
+{
+    const int frameCount = 256;
+    using var coordinator = new AudioPipelineCoordinator(maxQueuedFrames: frameCount);
+    coordinator.ConfigureFormat(new AudioFormatSpec(16000, 1, 16, false));
+    using var start = new Barrier(2);
+    using var producerDone = new ManualResetEventSlim();
+    var received = new List<int>();
+
+    var producer = new Thread(() =>
+    {
+        var buffer = new byte[sizeof(short)];
+        start.SignalAndWait();
+        for (short sample = 0; sample < frameCount; sample++)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(buffer, sample);
+            coordinator.SubmitRawAudio(buffer, buffer.Length, out _);
+        }
+
+        producerDone.Set();
+    }) { IsBackground = true };
+
+    var consumer = new Thread(() =>
+    {
+        start.SignalAndWait();
+        while (!producerDone.IsSet || coordinator.GetStats().QueuedFrames > 0)
+        {
+            if (coordinator.TryDequeueResampled(out var pcm))
+                received.Add(BinaryPrimitives.ReadInt16LittleEndian(pcm));
+            else
+                Thread.Yield();
+        }
+    }) { IsBackground = true };
+
+    producer.Start();
+    consumer.Start();
+    Expect(producer.Join(5000), true, "the audio producer finishes");
+    Expect(consumer.Join(5000), true, "the audio consumer drains the queue and finishes");
+    Expect(received.SequenceEqual(Enumerable.Range(0, frameCount)), true, "concurrent submissions are read in FIFO order");
+    Expect(coordinator.GetStats() is { FramesSubmitted: frameCount, FramesEnqueued: frameCount, FramesDropped: 0, QueuedFrames: 0 },
+        true, "concurrent production and consumption account for every frame");
+}
+
+TestAudioPipelineCoordinator();
+TestAudioPipelineConcurrency();
+Console.WriteLine("Audio pipeline coordinator tests passed.");

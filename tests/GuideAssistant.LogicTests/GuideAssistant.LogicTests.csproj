@@ -24,6 +24,7 @@
     <Compile Include="../../GuideAssistant/Services/BookmarkAuditService.cs" Link="BookmarkAuditService.cs" />
     <Compile Include="../../GuideAssistant/Services/BlockingPcmStream.cs" Link="BlockingPcmStream.cs" />
     <Compile Include="../../GuideAssistant/Services/AudioPcmResampler.cs" Link="AudioPcmResampler.cs" />
+    <Compile Include="../../GuideAssistant/Services/AudioPipelineCoordinator.cs" Link="AudioPipelineCoordinator.cs" />
     <Compile Include="../../GuideAssistant/Services/BackupSnapshotValidator.cs" Link="BackupSnapshotValidator.cs" />
     <Compile Include="../../GuideAssistant/Services/DatabaseMigrationValidator.cs" Link="DatabaseMigrationValidator.cs" />
   </ItemGroup>
