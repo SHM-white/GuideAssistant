@@ -829,9 +829,7 @@ public sealed partial class SettingsWindow : Window
     {
         try
         {
-            var backupDir = System.IO.Path.TrimEndingDirectorySeparator(_backups.BackupDirectory);
-            var dir = System.IO.Directory.GetParent(backupDir)?.FullName
-                ?? throw new InvalidOperationException("找不到数据目录。");
+            var dir = ResolveDataDirectoryPath();
             System.IO.Directory.CreateDirectory(dir);
             using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
@@ -845,6 +843,30 @@ public sealed partial class SettingsWindow : Window
             Log.Warning(ex, "Failed to open data directory");
             AboutCopyStatus.Text = "打开数据目录失败";
         }
+    }
+
+    private void CopyDataDirPath_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(ResolveDataDirectoryPath());
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            AboutCopyStatus.Text = "已复制";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to copy data directory path");
+            AboutCopyStatus.Text = "复制失败，请重试";
+        }
+    }
+
+    private string ResolveDataDirectoryPath()
+    {
+        var backupDir = System.IO.Path.TrimEndingDirectorySeparator(_backups.BackupDirectory);
+        return System.IO.Directory.GetParent(backupDir)?.FullName
+            ?? throw new InvalidOperationException("找不到数据目录。");
     }
 
     // ── Display ──────────────────────────────────────────

@@ -152,6 +152,7 @@
                             <Button x:Name="CopyDiagnosticsButton" Content="复制诊断信息" Click="CopyDiagnostics_Click" />
                             <Button x:Name="CopyDiagnosticsMdButton" Content="复制诊断 (MD)" Click="CopyDiagnosticsMd_Click" />
                             <Button x:Name="OpenDataDirButton" Content="打开数据目录" Click="OpenDataDir_Click" />
+                            <Button x:Name="CopyDataDirPathButton" Content="复制路径" Click="CopyDataDirPath_Click" />
                             <TextBlock x:Name="AboutCopyStatus" VerticalAlignment="Center" FontSize="12" Opacity="0.7" />
                         </StackPanel>
                         <TextBlock Text="基于 WinUI 3 + WebView2 构建" FontSize="12" Opacity="0.5" />
