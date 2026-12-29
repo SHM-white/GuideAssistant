@@ -323,6 +323,66 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void AuditDatabase_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var database = App.Services.GetRequiredService<GuideAssistant.Data.Database>();
+            var connectionString = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = System.IO.Path.Combine(database.DataDirectory, "data.db"),
+                Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly
+            };
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString.ToString());
+            connection.Open();
+            using var transaction = connection.BeginTransaction(deferred: true);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'";
+
+            var tables = new System.Collections.Generic.List<string>();
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                    tables.Add(reader.GetString(0));
+            }
+
+            var schema = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlySet<string>>(
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var table in tables)
+            {
+                var columns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                command.CommandText = $"PRAGMA table_info('{table.Replace("'", "''")}')";
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    columns.Add(reader.GetString(1));
+                schema.Add(table, columns);
+            }
+
+            int? actualVersion = null;
+            if (schema.TryGetValue("settings", out var settingsColumns)
+                && settingsColumns.Contains("key") && settingsColumns.Contains("value"))
+            {
+                command.CommandText = "SELECT value FROM settings WHERE key = 'db_version'";
+                if (int.TryParse(Convert.ToString(command.ExecuteScalar()), out var version))
+                    actualVersion = version;
+            }
+
+            var report = DatabaseMigrationValidator.ValidateSchema(schema, actualVersion);
+            var versionText = actualVersion?.ToString() ?? "缺失或无效";
+            BackupResult.Severity = report.Ok && actualVersion.HasValue ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+            BackupResult.Message = $"数据库体检：共 {schema.Count} 张表，当前版本 {versionText}（目标 {report.TargetVersion}），校验发现 {report.Mismatches.Count} 项不匹配。";
+            BackupResult.IsOpen = true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Database audit failed");
+            BackupResult.Severity = InfoBarSeverity.Error;
+            BackupResult.Message = $"数据库体检失败：{ex.Message}";
+            BackupResult.IsOpen = true;
+        }
+    }
+
     private void SetBackupBusy(bool busy)
     {
         ExportDataButton.IsEnabled = ImportDataButton.IsEnabled = !busy;
