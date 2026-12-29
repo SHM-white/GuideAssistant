@@ -730,6 +730,28 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void OpenDataDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var backupDir = System.IO.Path.TrimEndingDirectorySeparator(_backups.BackupDirectory);
+            var dir = System.IO.Directory.GetParent(backupDir)?.FullName
+                ?? throw new InvalidOperationException("找不到数据目录。");
+            System.IO.Directory.CreateDirectory(dir);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true
+            });
+            AboutCopyStatus.Text = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to open data directory");
+            AboutCopyStatus.Text = "打开数据目录失败";
+        }
+    }
+
     // ── Display ──────────────────────────────────────────
 
     private void LoadDisplaySettings()

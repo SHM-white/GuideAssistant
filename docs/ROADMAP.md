@@ -6,7 +6,7 @@
 
 ## Window #3
 
-已交付的 WinUI 功能包括复制 B 站动态链接（`BilibiliMomentLink`，T140）、校验备份包（`BackupSnapshotValidator`，T147）、快捷键配置导出与合并导入（`HotkeyProfileMerger`，T154）和打开备份目录（T161）。
+已交付的 WinUI 功能包括复制 B 站动态链接（`BilibiliMomentLink`，T140）、校验备份包（`BackupSnapshotValidator`，T147）、快捷键配置导出与合并导入（`HotkeyProfileMerger`，T154）、打开备份目录（T161）、复制 Markdown 格式的快捷键列表（`CopyHotkeysMdButton`，T179）、工具栏收藏数量徽标与清空搜索时刷新列表（`ToolbarWindow`，T190）和打开数据目录（`OpenDataDirButton`，T194）。
 
 ## 基础体验
 - [x] 快捷键支持 Ctrl/Alt/Shift/Win 组合键；保留同键多操作以及已有单键绑定
