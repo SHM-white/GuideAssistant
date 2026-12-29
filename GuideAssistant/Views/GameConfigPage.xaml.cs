@@ -1,3 +1,4 @@
+using System.Text;
 using GuideAssistant.Data;
 using GuideAssistant.Models;
 using GuideAssistant.Services;
@@ -5,6 +6,7 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace GuideAssistant.Views;
 
@@ -120,6 +122,50 @@ public sealed partial class GameConfigPage : Page
             CloseButtonText = "关闭",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = xamlRoot
+        }.ShowAsync();
+    }
+
+    private async void CopyGamesMdBtn_Click(object sender, RoutedEventArgs e)
+    {
+        static string EscapeCell(string? value) =>
+            (value ?? string.Empty).ReplaceLineEndings(" ").Replace("|", "\\|");
+
+        string title;
+        string message;
+        try
+        {
+            var games = _repo.GetAll();
+            var markdown = new StringBuilder()
+                .AppendLine("# 游戏清单")
+                .AppendLine()
+                .AppendLine("| 游戏名称 | 可执行文件路径 |")
+                .AppendLine("| --- | --- |");
+
+            foreach (var game in games)
+            {
+                markdown.AppendLine($"| {EscapeCell(game.GameName)} | {EscapeCell(game.GamePath)} |");
+            }
+
+            var package = new DataPackage();
+            package.SetText(markdown.ToString());
+            Clipboard.SetContent(package);
+            Clipboard.Flush();
+
+            title = "已复制游戏清单";
+            message = $"已将 {games.Count} 个游戏配置复制到剪贴板。";
+        }
+        catch (Exception)
+        {
+            title = "复制失败";
+            message = "无法将游戏清单复制到剪贴板。";
+        }
+
+        await new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            CloseButtonText = "关闭",
+            XamlRoot = this.XamlRoot
         }.ShowAsync();
     }
 
