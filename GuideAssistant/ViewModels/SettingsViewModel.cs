@@ -12,6 +12,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly HotkeyConfigManager _hotkeyConfigManager;
     private readonly GameRepository _games;
+    private readonly Dictionary<string, (int VirtualKey, int Modifiers)> _initialGlobalHotkeys;
     private bool _isSubtitleEnabled;
     private bool _isMiniMapEnabled;
     private bool _isMinimapFilterEnabled = true;
@@ -38,6 +39,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<HotkeyRow> HotkeyRows { get; } = new();
     public ObservableCollection<HotkeyScopeOption> HotkeyScopes { get; } = new();
+    internal event Action? HotkeyRowsUpdated;
 
     private static readonly (string ActionName, string DisplayName)[] ActionDefs =
         HotkeyService.KnownActions.Select(a => (a.ActionName, a.DisplayName)).ToArray();
@@ -53,6 +55,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     {
         _hotkeyConfigManager = hotkeyConfigManager;
         _games = games;
+        _initialGlobalHotkeys = GetGlobalHotkeyValues();
         _isSubtitleEnabled = isSubtitleEnabled;
         _isMiniMapEnabled = isMiniMapEnabled;
         _isMinimapFilterEnabled = isMinimapFilterEnabled;
@@ -96,21 +99,27 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     {
         var merged = _hotkeyConfigManager.GetBindingsForScope(EditingGameConfigId);
         var lookup = merged.ToDictionary(b => b.ActionName);
+        var baseline = EditingGameConfigId is null ? _initialGlobalHotkeys : GetGlobalHotkeyValues();
         for (int i = 0; i < ActionDefs.Length; i++)
         {
             var def = ActionDefs[i];
             var displayText = lookup.TryGetValue(def.ActionName, out var b)
                 ? HotkeyService.FormatBinding(b.VirtualKey, b.Modifiers)
                 : "未绑定";
+            var isModified = GetHotkeyValue(b) != baseline.GetValueOrDefault(def.ActionName);
             if (i < HotkeyRows.Count && HotkeyRows[i].ActionName == def.ActionName)
+            {
                 HotkeyRows[i].CurrentBinding = displayText;
+                HotkeyRows[i].IsModified = isModified;
+            }
             else
             {
                 var row = new HotkeyRow
                 {
                     ActionName = def.ActionName,
                     DisplayName = def.DisplayName,
-                    CurrentBinding = displayText
+                    CurrentBinding = displayText,
+                    IsModified = isModified
                 };
                 if (i < HotkeyRows.Count) HotkeyRows[i] = row;
                 else HotkeyRows.Add(row);
@@ -128,6 +137,20 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         ScopeDescription = shared == 0
             ? baseHint + " 允许同键绑定多个动作。"
             : baseHint + $" 目前有 {shared} 组快捷键对应多个动作（允许）。";
+        HotkeyRowsUpdated?.Invoke();
+    }
+
+    private Dictionary<string, (int VirtualKey, int Modifiers)> GetGlobalHotkeyValues() =>
+        _hotkeyConfigManager.GetBindingsForScope(null)
+            .ToDictionary(binding => binding.ActionName, GetHotkeyValue, StringComparer.Ordinal);
+
+    private static (int VirtualKey, int Modifiers) GetHotkeyValue(HotkeyBinding? binding) =>
+        binding is { VirtualKey: not 0 } ? (binding.VirtualKey, binding.Modifiers) : default;
+
+    internal HotkeyRow[] GetConflictingOrModifiedHotkeyRows(IEnumerable<string> conflictingActions)
+    {
+        var conflictingActionNames = conflictingActions.ToHashSet(StringComparer.Ordinal);
+        return HotkeyRows.Where(row => row.IsModified || conflictingActionNames.Contains(row.ActionName)).ToArray();
     }
 
     internal List<HotkeyBinding> GetDisplayedHotkeyBindings()
@@ -223,4 +246,5 @@ public partial class HotkeyRow : ObservableObject
     public string DisplayName { get => _displayName; set => SetProperty(ref _displayName, value); }
     public string ActionName { get => _actionName; set => SetProperty(ref _actionName, value); }
     public string CurrentBinding { get => _currentBinding; set => SetProperty(ref _currentBinding, value); }
+    internal bool IsModified { get; set; }
 }

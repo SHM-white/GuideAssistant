@@ -40,6 +40,8 @@
                             <Button x:Name="ImportHotkeysButton" Content="导入合并" Click="ImportHotkeys_Click" />
                             <Button x:Name="CopyHotkeysMdButton" Content="复制 MD" Click="CopyHotkeysMd_Click"
                                     ToolTipService.ToolTip="复制当前热键方案为 Markdown 表格" />
+                            <CheckBox x:Name="FilterHotkeysCheckBox" Content="仅看冲突/已修改"
+                                      VerticalAlignment="Center" Click="FilterHotkeys_Click" />
                         </StackPanel>
                         <TextBlock x:Name="HotkeyScopeHint" FontSize="12" Opacity="0.7"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />

@@ -46,8 +46,8 @@ public sealed partial class SettingsWindow : Window
         SettingsNav.DataContext = _viewModel;
 
         SetupWindow();
+        _viewModel.HotkeyRowsUpdated += UpdateHotkeyScopeUi;
         RefreshHotkeyScopeOptions();
-        HotkeyList.ItemsSource = _viewModel.HotkeyRows;
         _directionService = ActivatorUtilities.GetServiceOrCreateInstance<DirectionService>(App.Services);
         LoadDisplaySettings();
         LoadBackupSettings();
@@ -59,6 +59,7 @@ public sealed partial class SettingsWindow : Window
         Closed += (s, e) =>
         {
             _gamesPage.GamesChanged -= GamesPage_GamesChanged;
+            _viewModel.HotkeyRowsUpdated -= UpdateHotkeyScopeUi;
             _viewModel.Dispose();
         };
     }
@@ -141,7 +142,6 @@ public sealed partial class SettingsWindow : Window
         {
             _refreshingScopes = false;
         }
-        UpdateHotkeyScopeUi();
     }
 
     private void HotkeyScope_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -149,13 +149,16 @@ public sealed partial class SettingsWindow : Window
         if (_refreshingScopes) return;
         var item = HotkeyScopeSelector.SelectedItem as HotkeyScopeOption;
         _viewModel.SelectScope(item?.GameConfigId);
-        UpdateHotkeyScopeUi();
     }
 
     private void ResetGameHotkeys_Click(object sender, RoutedEventArgs e)
     {
         _viewModel.ResetSelectedGameProfile();
-        UpdateHotkeyScopeUi();
+    }
+
+    private void FilterHotkeys_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateHotkeyConflictHint();
     }
 
     private void UpdateHotkeyScopeUi()
@@ -183,6 +186,7 @@ public sealed partial class SettingsWindow : Window
         var advisories = HotkeyConflictAnalyzer.Analyze(profile).Advisories
             .Where(a => a.Code != "EMPTY_BINDING")
             .ToList();
+        UpdateHotkeyList(advisories.SelectMany(a => a.Actions));
         if (advisories.Count == 0)
         {
             HotkeyConflictBar.IsOpen = false;
@@ -212,6 +216,20 @@ public sealed partial class SettingsWindow : Window
         HotkeyConflictBar.Title = $"检测到 {advisories.Count} 条快捷键提示";
         HotkeyConflictBar.Message = string.Join("；", details) + (advisories.Count > 4 ? "；…" : "");
         HotkeyConflictBar.IsOpen = true;
+    }
+
+    private void UpdateHotkeyList(IEnumerable<string> conflictingActions)
+    {
+        if (FilterHotkeysCheckBox.IsChecked != true)
+        {
+            if (HotkeyList.ItemsSource != _viewModel.HotkeyRows)
+                HotkeyList.ItemsSource = _viewModel.HotkeyRows;
+            return;
+        }
+
+        var filteredRows = _viewModel.GetConflictingOrModifiedHotkeyRows(conflictingActions);
+        if (HotkeyList.ItemsSource is not HotkeyRow[] currentRows || !currentRows.SequenceEqual(filteredRows))
+            HotkeyList.ItemsSource = filteredRows;
     }
 
     // ── Hotkeys ──────────────────────────────────────────
@@ -308,7 +326,6 @@ public sealed partial class SettingsWindow : Window
         finally
         {
             ExportHotkeysButton.IsEnabled = ImportHotkeysButton.IsEnabled = true;
-            UpdateHotkeyScopeUi();
         }
     }
 
@@ -374,7 +391,6 @@ public sealed partial class SettingsWindow : Window
             _viewModel.OnKeyCaptured(_pendingKey.Value, _pendingModifiers);
         else
             _viewModel.CancelKeyCapture();
-        UpdateHotkeyScopeUi();
     }
 
     private void OnKeyCaptureDialogOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
@@ -415,10 +431,7 @@ public sealed partial class SettingsWindow : Window
     private void HotkeyClear_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.DataContext is HotkeyRow row)
-        {
             _viewModel.ClearHotkeyCommand.Execute(row);
-            UpdateHotkeyScopeUi();
-        }
     }
 
     private void LoadBackupSettings()
