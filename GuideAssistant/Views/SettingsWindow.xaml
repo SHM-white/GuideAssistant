@@ -111,8 +111,8 @@
                         <CheckBox x:Name="AutoBackupToggle" Content="启动时每天自动备份（保留最近 7 份）" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="ExportDataButton" Content="导出备份…" Click="ExportData_Click" />
+                            <Button x:Name="ExportBookmarksMdButton" Content="导出收藏 (MD)" Click="ExportBookmarksMarkdown_Click" />
                             <Button x:Name="ImportDataButton" Content="导入备份…" Click="ImportData_Click" />
-                            <Button x:Name="ValidateBackupButton" Content="校验备份包" Click="ValidateBackup_Click" />
                         </StackPanel>
                         <TextBlock Text="导入将在下次启动时替换当前数据，并自动保留导入前的备份。导入前备份不参与自动清理。"
                                    TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
@@ -127,9 +127,9 @@
                             <Button x:Name="OpenBackupDirButton" Grid.Column="1" Content="打开备份目录" Click="OpenBackupDir_Click" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ValidateBackupButton" Content="校验备份包" Click="ValidateBackup_Click" />
                             <Button Content="收藏夹体检" Click="AuditBookmarks_Click" />
                             <Button Content="数据库体检" Click="AuditDatabase_Click" />
-                            <Button Content="导出收藏夹 MD" Click="ExportBookmarksMarkdown_Click" />
                         </StackPanel>
                         <InfoBar x:Name="BackupResult" IsOpen="False" IsClosable="True" />
                     </StackPanel>

@@ -534,6 +534,7 @@ public sealed partial class SettingsWindow : Window
     private void SetBackupBusy(bool busy)
     {
         ExportDataButton.IsEnabled = ImportDataButton.IsEnabled = !busy;
+        ExportBookmarksMdButton.IsEnabled = !busy;
         ValidateBackupButton.IsEnabled = !busy;
         CancelImportButton.IsEnabled = !busy && _backups.HasPendingImport;
     }
@@ -613,10 +614,47 @@ public sealed partial class SettingsWindow : Window
 
     private async void ExportBookmarksMarkdown_Click(object sender, RoutedEventArgs e)
     {
-        var button = (Button)sender;
-        button.IsEnabled = false;
+        SetBackupBusy(true);
+        BackupResult.IsOpen = false;
         try
         {
+            var bookmarkService = App.Services.GetRequiredService<BookmarkService>();
+            var bookmarks = bookmarkService.GetAll();
+            var folderNames = bookmarkService.GetAllFolders().ToDictionary(folder => folder.Id, folder => folder.Name);
+            var groups = bookmarks.GroupBy(bookmark =>
+            {
+                var folder = bookmark.FolderId is int folderId && folderNames.TryGetValue(folderId, out var name)
+                    ? name?.Trim()
+                    : null;
+                var game = bookmark.GameName?.Trim();
+                return (Folder: string.IsNullOrEmpty(folder) ? null : folder,
+                        Game: string.IsNullOrEmpty(game) ? null : game);
+            });
+
+            var markdown = new System.Text.StringBuilder().AppendLine("# 收藏夹");
+            foreach (var group in groups.OrderBy(group => group.Key is (null, null)))
+            {
+                var heading = group.Key switch
+                {
+                    (string folder, string game) => $"{folder} / {game}",
+                    (string folder, _) => folder,
+                    (_, string game) => game,
+                    _ => "未分组"
+                };
+                markdown.AppendLine().AppendLine($"## {EscapeMarkdownText(heading)}").AppendLine();
+                foreach (var bookmark in group)
+                {
+                    var title = EscapeMarkdownText(string.IsNullOrWhiteSpace(bookmark.Title) ? bookmark.Url : bookmark.Title);
+                    var url = System.Text.RegularExpressions.Regex.Replace(bookmark.Url?.Trim() ?? "", @"[\s\\()<>&]", match =>
+                        char.IsWhiteSpace(match.Value[0]) ? Uri.EscapeDataString(match.Value) : "\\" + match.Value);
+                    markdown.Append($"- [ ] [{title}]({url})");
+                    if (bookmark.IsFavorite) markdown.Append(" ★");
+                    if (!string.IsNullOrWhiteSpace(bookmark.Tags)) markdown.Append($" · 标签：{EscapeMarkdownText(bookmark.Tags)}");
+                    if (!string.IsNullOrWhiteSpace(bookmark.Notes)) markdown.Append($" · 备注：{EscapeMarkdownText(bookmark.Notes)}");
+                    markdown.AppendLine();
+                }
+            }
+
             var picker = new Windows.Storage.Pickers.FileSavePicker
             {
                 SuggestedFileName = $"GuideAssistant-收藏夹-{DateTime.Now:yyyyMMdd-HHmmss}"
@@ -626,34 +664,15 @@ public sealed partial class SettingsWindow : Window
             var file = await picker.PickSaveFileAsync();
             if (file == null) return;
 
-            var bookmarks = App.Services.GetRequiredService<BookmarkService>().GetAll();
-            var markdown = new System.Text.StringBuilder().AppendLine("# 收藏夹");
-            foreach (var group in bookmarks.GroupBy(bookmark =>
-                string.IsNullOrWhiteSpace(bookmark.GameName) ? "通用" : bookmark.GameName.Trim()))
-            {
-                markdown.AppendLine().AppendLine($"## {EscapeMarkdownText(group.Key)}").AppendLine();
-                foreach (var bookmark in group)
-                {
-                    var title = EscapeMarkdownText(string.IsNullOrWhiteSpace(bookmark.Title) ? bookmark.Url : bookmark.Title);
-                    var url = System.Text.RegularExpressions.Regex.Replace(bookmark.Url?.Trim() ?? "", @"[\s\\()<>&]", match =>
-                        char.IsWhiteSpace(match.Value[0]) ? Uri.EscapeDataString(match.Value) : "\\" + match.Value);
-                    markdown.Append($"- [{title}]({url})");
-                    if (bookmark.IsFavorite) markdown.Append(" ★");
-                    if (!string.IsNullOrWhiteSpace(bookmark.Tags)) markdown.Append($" · 标签：{EscapeMarkdownText(bookmark.Tags)}");
-                    if (!string.IsNullOrWhiteSpace(bookmark.Notes)) markdown.Append($" · 备注：{EscapeMarkdownText(bookmark.Notes)}");
-                    markdown.AppendLine();
-                }
-            }
-
             await System.IO.File.WriteAllTextAsync(file.Path, markdown.ToString(), new System.Text.UTF8Encoding(false));
-            ShowBackupResult($"已导出 {bookmarks.Count} 条收藏夹记录。");
+            ShowBackupResult($"已导出 {bookmarks.Count} 条收藏到 {file.Name}。");
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "Bookmark Markdown export failed");
             ShowBackupResult($"导出收藏夹失败：{ex.Message}", true);
         }
-        finally { button.IsEnabled = true; }
+        finally { SetBackupBusy(false); }
 
         static string EscapeMarkdownText(string? text)
         {
