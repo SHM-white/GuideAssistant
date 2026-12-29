@@ -202,6 +202,24 @@ public sealed partial class ToolbarWindow : Window
         }
     }
 
+    private async void CopyVideoMomentBtn_Click(object sender, RoutedEventArgs e)
+    {
+        CopyMomentButton.IsEnabled = false;
+        try
+        {
+            MomentStatusText.Text = await _viewModel.CopyVideoMomentAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Video moment copy failed");
+            MomentStatusText.Text = "复制失败，请检查日志";
+        }
+        finally
+        {
+            CopyMomentButton.IsEnabled = true;
+        }
+    }
+
     // ── Navigation Bar ───────────────────────────────────
 
     private void InitializeNavBar()

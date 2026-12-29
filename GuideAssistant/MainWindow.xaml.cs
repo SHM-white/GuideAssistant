@@ -491,35 +491,23 @@ public sealed partial class MainWindow : Window
         _toolbarVM.TabSwitched += tab => LoadTab(tab);
         _toolbarVM.SettingsRequested += OpenSettingsWindow;
         _toolbarVM.SaveVideoMomentRequested += SaveVideoMomentAsync;
+        _toolbarVM.CopyVideoMomentRequested += CopyVideoMomentAsync;
     }
 
     private async Task<string> SaveVideoMomentAsync()
     {
-        var active = _tabManager.ActiveTab;
-        if (active == null || !BilibiliMomentLink.IsVideoUrl(active.Url))
-            return "请先打开 B 站视频，再记录播放时间";
-
         try
         {
-            var json = await WebViewControl.ExecuteScript("window.__gv_player?.getTime() ?? null");
-            if (!ReferenceEquals(active, _tabManager.ActiveTab))
-                return "标签页已切换，请重新保存";
-            if (string.IsNullOrWhiteSpace(json))
-                return "播放器尚未加载完成";
+            var (moment, error) = await TryCaptureVideoMomentAsync();
+            if (moment is not { } captured)
+                return error;
 
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
-                !doc.RootElement.TryGetProperty("current", out var current) ||
-                !current.TryGetDouble(out var seconds) ||
-                !BilibiliMomentLink.TryCreate(active.Url, seconds, out var markedUrl, out var second))
-                return "无法读取有效的播放时间";
-
+            var (markedUrl, timeLabel, pageTitle) = captured;
             if (_bookmarkService.IsUrlBookmarked(markedUrl))
                 return "该时间点已经收藏";
 
-            var timeLabel = BilibiliMomentLink.FormatTime(second);
-            var title = string.IsNullOrWhiteSpace(active.Title) || active.Title == "新标签页"
-                ? "B站攻略" : active.Title;
+            var title = string.IsNullOrWhiteSpace(pageTitle) || pageTitle == "新标签页"
+                ? "B站攻略" : pageTitle;
             _bookmarkService.QuickAdd($"{title} [{timeLabel}]", markedUrl, tags: "视频时间点",
                 gameConfigId: _gameDetector.BookmarkGameConfigId);
             return $"已收藏 {timeLabel}，从右侧收藏夹点击跳转";
@@ -529,6 +517,51 @@ public sealed partial class MainWindow : Window
             Log.Warning(ex, "Failed to save Bilibili playback position");
             return "无法保存当前播放时间，请重试";
         }
+    }
+
+    private async Task<string> CopyVideoMomentAsync()
+    {
+        try
+        {
+            var (moment, error) = await TryCaptureVideoMomentAsync();
+            if (moment is not { } captured)
+                return error;
+
+            var (markedUrl, timeLabel, _) = captured;
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(markedUrl);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            return $"已复制时刻链接 {timeLabel}";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to copy Bilibili playback position");
+            return "无法复制当前时刻链接，请重试";
+        }
+    }
+
+    private async Task<((string MarkedUrl, string TimeLabel, string? Title)? Moment, string Error)>
+        TryCaptureVideoMomentAsync()
+    {
+        var active = _tabManager.ActiveTab;
+        if (active == null || !BilibiliMomentLink.IsVideoUrl(active.Url))
+            return (null, "请先打开 B 站视频，再记录播放时间");
+
+        var json = await WebViewControl.ExecuteScript("window.__gv_player?.getTime() ?? null");
+        if (!ReferenceEquals(active, _tabManager.ActiveTab))
+            return (null, "标签页已切换，请重试");
+        if (string.IsNullOrWhiteSpace(json))
+            return (null, "播放器尚未加载完成");
+
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("current", out var current) ||
+            current.ValueKind != System.Text.Json.JsonValueKind.Number ||
+            !current.TryGetDouble(out var seconds) ||
+            !BilibiliMomentLink.TryCreate(active.Url, seconds, out var markedUrl, out var second))
+            return (null, "无法读取有效的播放时间");
+
+        return ((markedUrl, BilibiliMomentLink.FormatTime(second), active.Title), string.Empty);
     }
 
     private void OpenSettingsWindow()

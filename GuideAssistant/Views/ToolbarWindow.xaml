@@ -134,6 +134,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE8B7;" FontSize="13" Margin="0,0,6,0" />
@@ -154,7 +155,12 @@
                                 <TextBlock Text="记时间点" FontSize="12" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Grid.Column="3" Width="28" Height="28" Padding="0"
+                        <Button x:Name="CopyMomentButton" Grid.Column="3" Height="28" Padding="6,0"
+                                Background="Transparent" BorderThickness="0" FontSize="12"
+                                Content="复制时刻"
+                                ToolTipService.ToolTip="复制当前 B 站视频播放时间点链接"
+                                Click="CopyVideoMomentBtn_Click" />
+                        <Button Grid.Column="4" Width="28" Height="28" Padding="0"
                                 Background="Transparent" BorderThickness="0"
                                 ToolTipService.ToolTip="新建文件夹"
                                 Click="NewFolderBtn_Click">

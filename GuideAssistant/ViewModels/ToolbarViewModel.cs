@@ -34,10 +34,17 @@ public partial class ToolbarViewModel : ObservableObject
 
     // The main window owns the WebView2 player and provides the playback position.
     public event Func<Task<string>>? SaveVideoMomentRequested;
+    public event Func<Task<string>>? CopyVideoMomentRequested;
 
     public async Task<string> SaveVideoMomentAsync()
     {
         var handler = SaveVideoMomentRequested;
+        return handler == null ? "播放器尚未就绪" : await handler();
+    }
+
+    public async Task<string> CopyVideoMomentAsync()
+    {
+        var handler = CopyVideoMomentRequested;
         return handler == null ? "播放器尚未就绪" : await handler();
     }
 
