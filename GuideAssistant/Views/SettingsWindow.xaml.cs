@@ -403,8 +403,32 @@ public sealed partial class SettingsWindow : Window
             OpacityLabel.Text = _viewModel.OpacityLabel;
         };
 
-        const string presetKey = "workspace.layoutPresetId";
         var settings = App.Services.GetRequiredService<SettingsService>();
+        const string lexiconProfileKey = "direction.lexiconProfileId";
+        var directionService = ActivatorUtilities.GetServiceOrCreateInstance<DirectionService>(App.Services);
+        var savedLexiconProfile = GameDirectionLexicon.FindProfile(settings.Get(lexiconProfileKey));
+        DirectionLexiconCombo.SelectedIndex = 0;
+
+        foreach (var profile in GameDirectionLexicon.GetBuiltInProfiles())
+        {
+            var option = new ComboBoxItem { Content = profile.DisplayName, Tag = profile.GameId };
+            DirectionLexiconCombo.Items.Add(option);
+            if (profile.GameId == savedLexiconProfile?.GameId)
+                DirectionLexiconCombo.SelectedItem = option;
+        }
+
+        directionService.ActiveLexiconProfileId = savedLexiconProfile?.GameId;
+        DirectionLexiconCombo.SelectionChanged += (_, _) =>
+        {
+            if (DirectionLexiconCombo.SelectedItem is not ComboBoxItem option)
+                return;
+
+            var profileId = option.Tag as string ?? "";
+            directionService.ActiveLexiconProfileId = profileId.Length == 0 ? null : profileId;
+            settings.Set(lexiconProfileKey, profileId);
+        };
+
+        const string presetKey = "workspace.layoutPresetId";
         var presets = WorkspaceLayoutService.GetBuiltInPresets();
         var savedPresetId = settings.Get(presetKey);
         LayoutPresetBox.DisplayMemberPath = nameof(WorkspaceLayoutProfile.DisplayName);
