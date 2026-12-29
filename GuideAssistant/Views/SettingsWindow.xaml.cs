@@ -16,6 +16,7 @@ namespace GuideAssistant.Views;
 public sealed partial class SettingsWindow : Window
 {
     private const string LayoutPresetKey = "workspace.layoutPresetId";
+    private const double DefaultOpacity = 0.9; // Matches the SettingsViewModel initializer.
     private readonly SettingsViewModel _viewModel;
     private int? _pendingKey;
     private int _pendingModifiers;
@@ -748,6 +749,12 @@ public sealed partial class SettingsWindow : Window
     }
 
     private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
+        => CopyDiagnostics(asMarkdown: false);
+
+    private void CopyDiagnosticsMd_Click(object sender, RoutedEventArgs e)
+        => CopyDiagnostics(asMarkdown: true);
+
+    private void CopyDiagnostics(bool asMarkdown)
     {
         try
         {
@@ -758,8 +765,7 @@ public sealed partial class SettingsWindow : Window
                 row => !string.IsNullOrWhiteSpace(row.CurrentBinding) && row.CurrentBinding != "未绑定");
             var gameConfigCount = _viewModel.HotkeyScopes.Count(scope => scope.GameConfigId is not null);
 
-            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            data.SetText(string.Join(Environment.NewLine,
+            var diagnostics = string.Join(Environment.NewLine,
                 $"{appName} 版本：{VersionText.Text}",
                 $"操作系统：{Environment.OSVersion}（{RuntimeInformation.OSArchitecture}）",
                 $".NET 运行时：{RuntimeInformation.FrameworkDescription}",
@@ -768,7 +774,12 @@ public sealed partial class SettingsWindow : Window
                 $"收藏条目数：{bookmarkCount}",
                 $"热键数（当前方案）：{hotkeyCount}",
                 $"游戏配置数：{gameConfigCount}",
-                $"方向词库配置 ID：{_directionService.ActiveLexiconProfileId ?? "默认"}"));
+                $"方向词库配置 ID：{_directionService.ActiveLexiconProfileId ?? "默认"}");
+
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(asMarkdown
+                ? $"```text{Environment.NewLine}{diagnostics}{Environment.NewLine}```"
+                : diagnostics);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
             Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
             AboutCopyStatus.Text = "已复制";
@@ -803,6 +814,9 @@ public sealed partial class SettingsWindow : Window
     }
 
     // ── Display ──────────────────────────────────────────
+
+    private void ResetDisplay_Click(object sender, RoutedEventArgs e)
+        => OpacitySlider.Value = DefaultOpacity;
 
     private void LoadDisplaySettings()
     {
