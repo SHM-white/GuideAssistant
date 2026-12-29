@@ -21,6 +21,7 @@ public sealed partial class SettingsWindow : Window
     private readonly GameDetector _gameDetector;
     private readonly GameConfigPage _gamesPage;
     private readonly DataBackupService _backups;
+    private readonly DirectionService _directionService;
 
     public SettingsWindow(SettingsViewModel viewModel)
     {
@@ -40,6 +41,7 @@ public sealed partial class SettingsWindow : Window
         SetupWindow();
         RefreshHotkeyScopeOptions();
         HotkeyList.ItemsSource = _viewModel.HotkeyRows;
+        _directionService = ActivatorUtilities.GetServiceOrCreateInstance<DirectionService>(App.Services);
         LoadDisplaySettings();
         LoadBackupSettings();
         VersionText.Text = Services.VersionInfo.GetDisplayVersion();
@@ -518,6 +520,27 @@ public sealed partial class SettingsWindow : Window
         catch (Exception ex) { ShowBackupResult($"无法打开备份文件夹：{ex.Message}", true); }
     }
 
+    private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(string.Join(Environment.NewLine,
+                $"GuideAssistant 版本：{VersionText.Text}",
+                $"操作系统：{Environment.OSVersion}",
+                $".NET 运行时：{System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}",
+                $"方向词库配置 ID：{_directionService.ActiveLexiconProfileId ?? "默认"}",
+                $"备份目录：{_backups.BackupDirectory}"));
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            AboutCopyStatus.Text = "已复制";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to copy diagnostics");
+            AboutCopyStatus.Text = "复制失败，请重试";
+        }
+    }
+
     // ── Display ──────────────────────────────────────────
 
     private void LoadDisplaySettings()
@@ -543,7 +566,6 @@ public sealed partial class SettingsWindow : Window
 
         var settings = App.Services.GetRequiredService<SettingsService>();
         const string lexiconProfileKey = "direction.lexiconProfileId";
-        var directionService = ActivatorUtilities.GetServiceOrCreateInstance<DirectionService>(App.Services);
         var savedLexiconProfile = GameDirectionLexicon.FindProfile(settings.Get(lexiconProfileKey));
         DirectionLexiconCombo.SelectedIndex = 0;
 
@@ -555,14 +577,14 @@ public sealed partial class SettingsWindow : Window
                 DirectionLexiconCombo.SelectedItem = option;
         }
 
-        directionService.ActiveLexiconProfileId = savedLexiconProfile?.GameId;
+        _directionService.ActiveLexiconProfileId = savedLexiconProfile?.GameId;
         DirectionLexiconCombo.SelectionChanged += (_, _) =>
         {
             if (DirectionLexiconCombo.SelectedItem is not ComboBoxItem option)
                 return;
 
             var profileId = option.Tag as string ?? "";
-            directionService.ActiveLexiconProfileId = profileId.Length == 0 ? null : profileId;
+            _directionService.ActiveLexiconProfileId = profileId.Length == 0 ? null : profileId;
             settings.Set(lexiconProfileKey, profileId);
         };
 
