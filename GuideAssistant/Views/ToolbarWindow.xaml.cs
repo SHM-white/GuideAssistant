@@ -9,7 +9,9 @@ using Microsoft.UI.Xaml.Media;
 using Serilog;
 using System.Collections.ObjectModel;
 using System.Text;
+using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.Messaging;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace GuideAssistant.Views;
 
@@ -364,6 +366,52 @@ public sealed partial class ToolbarWindow : Window
         ChaptersList.ItemsSource = chapters.Select(chapter => new VideoChapterListItem(
             chapter.StartSeconds, VideoChapterService.FormatTimestamp(chapter.StartSeconds), chapter.Title)).ToList();
         ChaptersStatus.Text = chapters.Count == 0 ? "当前没有可用的字幕章节" : $"共 {chapters.Count} 个章节（点击跳转播放）";
+    }
+
+    private async void CopyChaptersMdButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(_chapterSubtitleData, _subtitleService.CurrentSubtitleData))
+            RefreshChapters();
+
+        var previousStatus = ChaptersStatus.Text;
+        var feedback = "当前没有可复制的章节";
+        CopyChaptersMdButton.IsEnabled = false;
+        try
+        {
+            if (ChaptersList.ItemsSource is IReadOnlyList<VideoChapterListItem> { Count: > 0 } chapters)
+            {
+                var videoUrl = _tabManager.ActiveTab?.Url;
+                var markdown = string.Join(Environment.NewLine, chapters.Select(chapter =>
+                {
+                    var title = Regex.Replace(
+                        chapter.Title.ReplaceLineEndings(" ").Trim(), @"[\\`*_\[\]<>~&]", @"\$0");
+                    var timestampUrl = SiteAdapterRegistry.BuildTimestampUrl(videoUrl, chapter.StartSeconds);
+                    var timestamp = string.IsNullOrWhiteSpace(timestampUrl)
+                        ? $"[{chapter.TimeLabel}]"
+                        : $"[{chapter.TimeLabel}](<{timestampUrl}>)";
+                    return $"- {timestamp} {title}";
+                }));
+
+                var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+                package.SetText(markdown);
+                Clipboard.SetContent(package);
+                feedback = "已复制";
+            }
+
+            ChaptersStatus.Text = feedback;
+            await Task.Delay(1500);
+            if (ChaptersStatus.Text == feedback)
+                ChaptersStatus.Text = previousStatus;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Video chapter Markdown copy failed");
+            ChaptersStatus.Text = "复制失败，请检查日志";
+        }
+        finally
+        {
+            CopyChaptersMdButton.IsEnabled = true;
+        }
     }
 
     private void ChaptersList_ItemClick(object sender, ItemClickEventArgs e)
