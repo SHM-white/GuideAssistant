@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using GuideAssistant.Services;
@@ -718,14 +719,26 @@ public sealed partial class SettingsWindow : Window
     {
         try
         {
+            var appName = typeof(VersionInfo).Assembly.GetName().Name ?? "GuideAssistant";
+            var dataDirectory = App.Services.GetRequiredService<GuideAssistant.Data.Database>().DataDirectory;
+            var bookmarkCount = App.Services.GetRequiredService<BookmarkService>().GetAll().Count;
+            var hotkeyCount = _viewModel.HotkeyRows.Count(
+                row => !string.IsNullOrWhiteSpace(row.CurrentBinding) && row.CurrentBinding != "未绑定");
+            var gameConfigCount = _viewModel.HotkeyScopes.Count(scope => scope.GameConfigId is not null);
+
             var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
             data.SetText(string.Join(Environment.NewLine,
-                $"GuideAssistant 版本：{VersionText.Text}",
-                $"操作系统：{Environment.OSVersion}",
-                $".NET 运行时：{System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}",
-                $"方向词库配置 ID：{_directionService.ActiveLexiconProfileId ?? "默认"}",
-                $"备份目录：{_backups.BackupDirectory}"));
+                $"{appName} 版本：{VersionText.Text}",
+                $"操作系统：{Environment.OSVersion}（{RuntimeInformation.OSArchitecture}）",
+                $".NET 运行时：{RuntimeInformation.FrameworkDescription}",
+                $"数据目录：{dataDirectory}",
+                $"备份目录：{_backups.BackupDirectory}",
+                $"收藏条目数：{bookmarkCount}",
+                $"热键数（当前方案）：{hotkeyCount}",
+                $"游戏配置数：{gameConfigCount}",
+                $"方向词库配置 ID：{_directionService.ActiveLexiconProfileId ?? "默认"}"));
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
             AboutCopyStatus.Text = "已复制";
         }
         catch (Exception ex)
