@@ -1,6 +1,8 @@
 using GuideAssistant.Data;
 using GuideAssistant.Models;
 using GuideAssistant.Services;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -11,14 +13,21 @@ public sealed partial class GameConfigPage : Page
     private readonly GameRepository _repo;
     private readonly GameDetector _detector;
     private readonly HotkeyConfigManager _hotkeys;
+    private readonly BookmarkService _bookmarks;
+    private readonly WindowId _windowId;
+    private readonly Func<string?> _getSavedLayoutPresetId;
     public event Action? GamesChanged;
 
-    public GameConfigPage(GameRepository repo, GameDetector detector, HotkeyConfigManager hotkeys)
+    public GameConfigPage(GameRepository repo, GameDetector detector, HotkeyConfigManager hotkeys,
+        BookmarkService bookmarks, WindowId windowId, Func<string?> getSavedLayoutPresetId)
     {
         InitializeComponent();
         _repo = repo;
         _detector = detector;
         _hotkeys = hotkeys;
+        _bookmarks = bookmarks;
+        _windowId = windowId;
+        _getSavedLayoutPresetId = getSavedLayoutPresetId;
         LoadGames();
     }
 
@@ -43,6 +52,75 @@ public sealed partial class GameConfigPage : Page
     private void LoadGames()
     {
         GameList.ItemsSource = _repo.GetAll();
+    }
+
+    private void GameList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        PreviewWorkspaceBtn.IsEnabled = GameList.SelectedItem is GameConfig;
+    }
+
+    private async void PreviewWorkspaceBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (GameList.SelectedItem is not GameConfig config || XamlRoot is not { } xamlRoot) return;
+
+        var defaultHotkeys = _hotkeys.GetBindingsForScope(null).ToArray();
+        var gameHotkeys = _hotkeys.GetBindingsForScope(config.Id).ToList();
+        var gameActions = gameHotkeys.Select(binding => binding.ActionName).ToHashSet(StringComparer.Ordinal);
+        // Keep globally bound actions that are cleared in this game unbound in the preview.
+        gameHotkeys.AddRange(defaultHotkeys.Where(binding => !gameActions.Contains(binding.ActionName))
+            .Select(binding => new HotkeyBinding
+            {
+                ActionName = binding.ActionName,
+                ActionDisplay = binding.ActionDisplay,
+                VirtualKey = 0,
+                Modifiers = 0,
+                DisplayText = string.Empty
+            }));
+        var gameProfile = new HotkeyProfile { GameConfigId = config.Id, Bindings = gameHotkeys };
+
+        var presetId = _getSavedLayoutPresetId();
+        var defaultLayout = WorkspaceLayoutService.GetBuiltInPresets()
+            .FirstOrDefault(preset => preset.PresetId == presetId);
+        var bounds = DisplayArea.GetFromWindowId(_windowId, DisplayAreaFallback.Nearest)?.OuterBounds;
+        var monitors = bounds is { } rect
+            ? new[] { new ScreenRect(rect.X, rect.Y, rect.Width, rect.Height) }
+            : Array.Empty<ScreenRect>();
+
+        var request = new WorkspaceSwitchRequest(
+            ActiveGame: config,
+            DefaultHotkeys: defaultHotkeys,
+            GameHotkeyProfiles: new[] { gameProfile },
+            SavedLayouts: Array.Empty<WorkspaceLayoutProfile>(),
+            DefaultLayout: defaultLayout,
+            Monitors: monitors,
+            TargetDpiScale: xamlRoot.RasterizationScale,
+            Bookmarks: _bookmarks.GetAll(),
+            LastVideoUrl: null,
+            LastVideoSeconds: 0,
+            LastVideoDurationSeconds: 0);
+        var plan = new GameWorkspaceSwitcher().SwitchTo(request);
+        var hotkeyCount = plan.EffectiveHotkeys.Count(binding => binding.VirtualKey != 0);
+        var resumeUrl = string.IsNullOrWhiteSpace(plan.ResumeVideoUrl) ? "无" : plan.ResumeVideoUrl;
+
+        await new ContentDialog
+        {
+            Title = "工作区预览",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = $"游戏：{plan.GameName}", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = $"有效快捷键：{hotkeyCount}" },
+                    new TextBlock { Text = $"布局预设：{plan.Layout.DisplayName}", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = $"游戏收藏：{plan.ScopedBookmarks.Count}" },
+                    new TextBlock { Text = $"自动续播地址：{resumeUrl}", TextWrapping = TextWrapping.Wrap }
+                }
+            },
+            CloseButtonText = "关闭",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = xamlRoot
+        }.ShowAsync();
     }
 
     private async void AddBtn_Click(object sender, RoutedEventArgs e)

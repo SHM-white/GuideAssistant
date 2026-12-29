@@ -14,6 +14,7 @@ namespace GuideAssistant.Views;
 
 public sealed partial class SettingsWindow : Window
 {
+    private const string LayoutPresetKey = "workspace.layoutPresetId";
     private readonly SettingsViewModel _viewModel;
     private int? _pendingKey;
     private int _pendingModifiers;
@@ -31,10 +32,14 @@ public sealed partial class SettingsWindow : Window
         _viewModel = viewModel;
         _backups = App.Services.GetRequiredService<DataBackupService>();
         _gameDetector = App.Services.GetRequiredService<GameDetector>();
+        var settings = App.Services.GetRequiredService<SettingsService>();
         _gamesPage = new GameConfigPage(
             App.Services.GetRequiredService<GameRepository>(),
             _gameDetector,
-            App.Services.GetRequiredService<HotkeyConfigManager>());
+            App.Services.GetRequiredService<HotkeyConfigManager>(),
+            App.Services.GetRequiredService<BookmarkService>(),
+            AppWindow.Id,
+            () => settings.Get(LayoutPresetKey));
         _gamesPage.GamesChanged += GamesPage_GamesChanged;
         GamesPage.Content = _gamesPage;
         SettingsNav.DataContext = _viewModel;
@@ -799,9 +804,8 @@ public sealed partial class SettingsWindow : Window
             settings.Set(lexiconProfileKey, profileId);
         };
 
-        const string presetKey = "workspace.layoutPresetId";
         var presets = WorkspaceLayoutService.GetBuiltInPresets();
-        var savedPresetId = settings.Get(presetKey);
+        var savedPresetId = settings.Get(LayoutPresetKey);
         LayoutPresetBox.DisplayMemberPath = nameof(WorkspaceLayoutProfile.DisplayName);
         LayoutPresetBox.ItemsSource = presets;
         LayoutPresetBox.SelectedItem = presets.FirstOrDefault(preset => preset.PresetId == savedPresetId)
@@ -817,7 +821,7 @@ public sealed partial class SettingsWindow : Window
         {
             if (LayoutPresetBox.SelectedItem is WorkspaceLayoutProfile preset)
             {
-                settings.Set(presetKey, preset.PresetId);
+                settings.Set(LayoutPresetKey, preset.PresetId);
                 LayoutPresetStatus.Text = $"已保存预设偏好：{preset.DisplayName}";
             }
         };

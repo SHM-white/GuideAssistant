@@ -17,7 +17,7 @@
         <TextBlock Text="游戏管理（自动检测与专属快捷键）" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12" />
 
         <!-- Game list -->
-        <ListView x:Name="GameList" Grid.Row="1" SelectionMode="Single">
+        <ListView x:Name="GameList" Grid.Row="1" SelectionMode="Single" SelectionChanged="GameList_SelectionChanged">
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <StackPanel Padding="8">
@@ -33,6 +33,7 @@
             <Button x:Name="AddBtn" Content="+ 添加游戏" Click="AddBtn_Click" />
             <Button x:Name="EditBtn" Content="编辑" Click="EditBtn_Click" />
             <Button x:Name="DeleteBtn" Content="删除" Click="DeleteBtn_Click" />
+            <Button x:Name="PreviewWorkspaceBtn" Content="预览工作区" Click="PreviewWorkspaceBtn_Click" IsEnabled="False" />
         </StackPanel>
     </Grid>
 </Page>
