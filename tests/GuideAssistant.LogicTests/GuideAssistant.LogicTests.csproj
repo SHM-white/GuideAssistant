@@ -8,10 +8,13 @@
   <ItemGroup>
     <Compile Include="../../GuideAssistant/Services/HotkeyPressTracker.cs" Link="HotkeyPressTracker.cs" />
     <Compile Include="../../GuideAssistant/Services/DirectionWords.cs" Link="DirectionWords.cs" />
+    <Compile Include="../../GuideAssistant/Services/GameDirectionLexicon.cs" Link="GameDirectionLexicon.cs" />
     <Compile Include="../../GuideAssistant/Services/DirectionService.cs" Link="DirectionService.cs" />
     <Compile Include="../../GuideAssistant/Services/HotkeyProfileMerger.cs" Link="HotkeyProfileMerger.cs" />
     <Compile Include="../../GuideAssistant/Models/HotkeyProfile.cs" Link="HotkeyProfile.cs" />
     <Compile Include="../../GuideAssistant/Models/SubtitleModels.cs" Link="SubtitleModels.cs" />
+    <Compile Include="../../GuideAssistant/Models/VideoChapter.cs" Link="VideoChapter.cs" />
+    <Compile Include="../../GuideAssistant/Services/VideoChapterService.cs" Link="VideoChapterService.cs" />
     <Compile Include="../../GuideAssistant/Services/SubtitleSearchIndex.cs" Link="SubtitleSearchIndex.cs" />
     <Compile Include="../../GuideAssistant/Services/MonitorBoundsClamper.cs" Link="MonitorBoundsClamper.cs" />
     <Compile Include="../../GuideAssistant/Services/VideoProgressPolicy.cs" Link="VideoProgressPolicy.cs" />

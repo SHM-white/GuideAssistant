@@ -512,3 +512,204 @@ Expect(SubtitleSearchIndex.BuildTimestampUrl("/video?t=10", 42) == "/video?t=10"
     SubtitleSearchIndex.BuildTimestampUrl("file:///video.mp4", 42) == "file:///video.mp4" &&
     SubtitleSearchIndex.BuildTimestampUrl("  ", 42) == "  ", true, "relative, non-HTTP, and blank input is preserved");
 Console.WriteLine("Bookmark audit and timestamp delegation tests passed.");
+
+static void TestVideoChapterService()
+{
+    var description = """
+        01:02:03 — Final Boss
+        [00:15] - Intro
+        (00:45)–Gear
+        00：15：Intro
+        01：05 Route
+        02:00:Camp
+        00:60 Invalid seconds
+        01:60:00 Invalid minutes
+        -00:10 Invalid sign
+        [00:25) Invalid brackets
+        00:12:34
+        Visit the guide at 00:30
+        """;
+    var chapters = VideoChapterService.ParseDescriptionChapters(description, 3800);
+    Expect(chapters.Select(chapter => (chapter.Title, chapter.StartSeconds, chapter.EndSeconds)).SequenceEqual(
+        new (string, double, double?)[]
+        {
+            ("Intro", 15, 45),
+            ("Gear", 45, 65),
+            ("Route", 65, 120),
+            ("Camp", 120, 3723),
+            ("Final Boss", 3723, 3800)
+        }), true, "description chapters support both timestamp forms, sort, deduplicate, and set ends");
+    Expect(chapters.Select(chapter => chapter.Index).SequenceEqual(Enumerable.Range(0, 5)) &&
+        chapters.All(chapter => chapter.Source == VideoChapterSource.Description),
+        true, "description chapters have consecutive indices and the description source");
+    Expect(VideoChapterService.ParseDescriptionChapters("65:00 Late", 3900).Single()
+        is { StartSeconds: 3900, EndSeconds: null }, true, "minute timestamps allow at least 60 minutes");
+    Expect(VideoChapterService.ParseDescriptionChapters("00:05 Intro").Single().EndSeconds is null,
+        true, "description chapter stays open without a duration");
+    Expect(VideoChapterService.ParseDescriptionChapters("00:10 A\n00:10 B").Count == 2,
+        true, "description chapters with the same start and different titles are kept");
+
+    var viewPoints = VideoChapterService.ParseBilibiliViewPointsJson("""
+        {"data":{"view_points":[
+            {"from":20.5,"to":35,"content":"Route"},
+            {"from":2,"to":12,"content":"Intro"},
+            {"from":-1,"to":2,"content":"Negative start"},
+            {"from":2,"to":-1,"content":"Negative end"},
+            {"from":1e999,"to":12,"content":"Non-finite start"},
+            {"from":2,"to":1e999,"content":"Non-finite end"},
+            {"from":"bad","to":12,"content":"Wrong type"}
+        ]}}
+        """);
+    Expect(viewPoints.SequenceEqual(new[]
+    {
+        new VideoChapter(0, "Intro", 2, 12, VideoChapterSource.ApiViewPoints),
+        new VideoChapter(1, "Route", 20.5, 35, VideoChapterSource.ApiViewPoints)
+    }), true, "Bilibili view points sort by start and skip invalid times");
+    Expect(VideoChapterService.ParseBilibiliViewPointsJson(
+        """{"view_points":[{"from":0,"to":1,"content":"Intro"}]}""").Count == 1,
+        true, "Bilibili view points also accept a root array property");
+
+    var pages = VideoChapterService.ParseBilibiliPagesJson("""
+        {"pages":[{"page":2,"part":"Boss","duration":30.5},{"page":1,"part":"Intro","duration":60}]}
+        """);
+    Expect(pages.SequenceEqual(new[]
+    {
+        new VideoChapter(0, "Intro", 0, 60, VideoChapterSource.ApiPages),
+        new VideoChapter(1, "Boss", 60, 90.5, VideoChapterSource.ApiPages)
+    }), true, "Bilibili pages use cumulative durations in page order");
+    Expect(VideoChapterService.ParseBilibiliPagesJson(
+        """{"data":{"pages":[{"page":1,"part":"Intro","duration":60}]}}""").Count == 1,
+        true, "Bilibili pages also accept a data wrapper");
+    Expect(VideoChapterService.ParseBilibiliViewPointsJson("{").Count == 0 &&
+        VideoChapterService.ParseBilibiliPagesJson("{").Count == 0 &&
+        VideoChapterService.ParseBilibiliViewPointsJson("""{"data":{"view_points":false}}""").Count == 0 &&
+        VideoChapterService.ParseBilibiliPagesJson("[]").Count == 0,
+        true, "invalid Bilibili JSON returns empty chapters");
+
+    var subtitles = new SubtitleData
+    {
+        Items =
+        [
+            new() { From = 3, To = 4, Content = "  Intro  " },
+            new() { From = 5, To = 7, Content = "Keep going" },
+            new() { From = 15, To = 18, Content = "  " + new string('a', 40) + "  " },
+            new() { From = 27, To = 30, Content = "Finish" }
+        ]
+    };
+    var subtitleChapters = VideoChapterService.BuildFromSubtitleGaps(subtitles);
+    Expect(subtitleChapters.SequenceEqual(new[]
+    {
+        new VideoChapter(0, "Intro", 3, 7, VideoChapterSource.SubtitleSegments),
+        new VideoChapter(1, new string('a', 31) + "…", 15, 18, VideoChapterSource.SubtitleSegments),
+        new VideoChapter(2, "Finish", 27, 30, VideoChapterSource.SubtitleSegments)
+    }), true, "subtitle gaps split at the threshold and titles use the trimmed first line");
+    var capped = VideoChapterService.BuildFromSubtitleGaps(subtitles, maxChapters: 2);
+    Expect(capped.Count == 2 && capped[1] is { StartSeconds: 15, EndSeconds: 30 },
+        true, "the final capped chapter includes the remaining subtitles");
+    Expect(VideoChapterService.BuildFromSubtitleGaps(subtitles, maxChapters: 0).Count == 0 &&
+        VideoChapterService.BuildFromSubtitleGaps(null).Count == 0 &&
+        VideoChapterService.BuildFromSubtitleGaps(new SubtitleData()).Count == 0,
+        true, "missing subtitles and nonpositive chapter limits return no chapters");
+
+    Expect(VideoChapterService.FindActiveChapter(chapters, 14) is null &&
+        VideoChapterService.FindActiveChapter(chapters, 45) == chapters[1] &&
+        VideoChapterService.FindActiveChapter(chapters, 3900) == chapters[^1] &&
+        VideoChapterService.FindActiveChapter(viewPoints, 15) == viewPoints[0] &&
+        VideoChapterService.FindActiveChapter(Array.Empty<VideoChapter>(), 0) is null,
+        true, "active chapter handles start boundaries, gaps, and the end of the last chapter");
+    Expect(VideoChapterService.GetNextChapter(chapters, 0) == chapters[0] &&
+        VideoChapterService.GetNextChapter(chapters, 45) == chapters[2] &&
+        VideoChapterService.GetNextChapter(chapters, 3723) is null,
+        true, "next chapter uses a strictly later start");
+    Expect(VideoChapterService.GetPreviousChapter(chapters, 0) is null &&
+        VideoChapterService.GetPreviousChapter(chapters, 44) is null &&
+        VideoChapterService.GetPreviousChapter(chapters, 50) == chapters[0],
+        true, "previous chapter navigates to the start preceding the active chapter");
+    Expect(VideoChapterService.SearchChapters(chapters, "bOsS").Single() == chapters[^1] &&
+        VideoChapterService.SearchChapters(chapters, "  ").SequenceEqual(chapters),
+        true, "chapter search is case-insensitive and blank search returns all chapters");
+    Expect(VideoChapterService.FormatTimestamp(59.9) == "00:59" &&
+        VideoChapterService.FormatTimestamp(3599.99) == "59:59" &&
+        VideoChapterService.FormatTimestamp(3723.9) == "1:02:03" &&
+        VideoChapterService.FormatTimestamp(-1) == "00:00" &&
+        VideoChapterService.FormatTimestamp(double.NaN) == "00:00" &&
+        VideoChapterService.FormatTimestamp(double.PositiveInfinity) == "00:00",
+        true, "chapter timestamps floor seconds and handle invalid input");
+    const string videoUrl = "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=1#reply";
+    Expect(VideoChapterService.BuildChapterJumpUrl(videoUrl, viewPoints[1]) ==
+        SiteAdapterRegistry.BuildTimestampUrl(videoUrl, viewPoints[1].StartSeconds),
+        true, "chapter jump URL delegates to the site timestamp adapter");
+}
+
+static void TestGameDirectionLexicon()
+{
+    var profiles = GameDirectionLexicon.GetBuiltInProfiles();
+    var expectedProfiles = new[]
+    {
+        (Id: "genshin", Name: "原神", Aliases: new[] { "genshin", "genshin impact" }, Phrase: "七天神像上方"),
+        (Id: "elden_ring", Name: "艾尔登法环", Aliases: new[] { "elden ring", "法环" }, Phrase: "赐福北侧"),
+        (Id: "black_myth", Name: "黑神话：悟空", Aliases: new[] { "black myth", "wukong", "黑神话" }, Phrase: "土地庙左侧"),
+        (Id: "fps_clock", Name: "通用钟点报点", Aliases: new[] { "cs2", "valorant", "fps", "apex" }, Phrase: "正北十二点"),
+        (Id: "minecraft", Name: "我的世界", Aliases: new[] { "minecraft", "mc" }, Phrase: "X正方向(东)")
+    };
+    Expect(profiles.Count == expectedProfiles.Length, true, "all five built-in profiles are present");
+    foreach (var (id, name, aliases, phrase) in expectedProfiles)
+    {
+        var profile = profiles.Single(candidate => candidate.GameId == id);
+        Expect(profile.DisplayName == name && profile.Aliases.SequenceEqual(aliases) &&
+            profile.Entries.Any(entry => entry.Phrase == phrase), true, $"{id} preset contents");
+        Expect(GameDirectionLexicon.FindProfile(id.ToUpperInvariant()) == profile &&
+            GameDirectionLexicon.FindProfile(name) == profile &&
+            aliases.All(alias => GameDirectionLexicon.FindProfile(" " + alias.ToUpperInvariant() + " ") == profile),
+            true, $"{id} resolves by ID, name, and aliases");
+    }
+    Expect(GameDirectionLexicon.FindProfile("unknown") is null, true, "unknown game has no profile");
+
+    var original = new CustomDirectionEntry(" x+ ", 90, "East", DirectionReference.Compass);
+    var replacement = new CustomDirectionEntry(" X+ ", 45, "Northeast", DirectionReference.Map);
+    var other = new CustomDirectionEntry("Z-", 0, "North", DirectionReference.Compass);
+    var merged = GameDirectionLexicon.MergeEntries(new[] { original, other }, null, new[] { replacement });
+    Expect(merged.Count == 2 && merged.Contains(replacement with { Phrase = "X+" }) && merged.Contains(other),
+        true, "later entries override earlier entries by trimmed case-insensitive phrase");
+
+    Expect(GameDirectionLexicon.ResolveWithProfile("沿着 x+ 走", "mc")
+        is { Keyword: "X+", Angle: 90, Reference: DirectionReference.Compass }, true, "Minecraft X+ is east");
+    Expect(GameDirectionLexicon.ResolveWithProfile("朝 Z- 前进", "Minecraft")
+        is { Keyword: "Z-", Angle: 0, Reference: DirectionReference.Compass }, true, "Minecraft Z- is north");
+    Expect(GameDirectionLexicon.ResolveWithProfile("去锚点右侧", "原神")
+        is { Keyword: "锚点右侧", Angle: 90, Reference: DirectionReference.Map }, true, "Genshin landmark bearing");
+    Expect(GameDirectionLexicon.ResolveWithProfile("注意正西九点", "fps_clock")
+        is { Keyword: "正西九点", Angle: 270, Reference: DirectionReference.Compass }, true, "FPS clock bearing");
+    Expect(GameDirectionLexicon.ResolveWithProfile("去锚点右侧", "genshin", requireMinimapMention: true) is null,
+        true, "profile resolution preserves the minimap filter");
+    Expect(GameDirectionLexicon.ResolveWithProfile("沿着 X+ 走", "mc", userOverrides: new[] { replacement })
+        is { Angle: 45, Reference: DirectionReference.Map }, true, "user override wins over the game preset");
+
+    var extra = new GameLexiconProfile("custom", "Custom Game", new[] { "cg" }, new[] { original, replacement });
+    var serialized = GameDirectionLexicon.SerializeProfiles(new[] { extra });
+    var restored = GameDirectionLexicon.DeserializeProfiles(serialized).Single();
+    Expect(serialized.Contains("\"Reference\":\"Compass\"") && serialized.Contains("\"Reference\":\"Map\"") &&
+        restored.GameId == extra.GameId && restored.DisplayName == extra.DisplayName &&
+        restored.Aliases.SequenceEqual(extra.Aliases) && restored.Entries.SequenceEqual(extra.Entries),
+        true, "profile JSON round-trips entries and uses named direction references");
+    Expect(GameDirectionLexicon.ResolveWithProfile("go x+", "CG", extraProfiles: new[] { restored })
+        is { Angle: 45 }, true, "deserialized extra profiles can resolve directions by alias");
+    Expect(GameDirectionLexicon.DeserializeProfiles(null).Count == 0 &&
+        GameDirectionLexicon.DeserializeProfiles(" ").Count == 0, true, "blank profile JSON returns empty");
+
+    foreach (var invalidJson in new[] { "[", "{}", serialized.Replace("\"Compass\"", "\"Invalid\"") })
+    {
+        try
+        {
+            GameDirectionLexicon.DeserializeProfiles(invalidJson);
+            throw new Exception("invalid game direction profile JSON: expected FormatException");
+        }
+        catch (FormatException)
+        {
+        }
+    }
+}
+
+TestVideoChapterService();
+TestGameDirectionLexicon();
+Console.WriteLine("Video chapter and game direction lexicon tests passed.");
