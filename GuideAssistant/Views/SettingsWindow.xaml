@@ -116,8 +116,14 @@
                                    TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
                         <TextBlock x:Name="PendingImportText" TextWrapping="Wrap" />
                         <Button x:Name="CancelImportButton" Content="取消待导入备份" Click="CancelImport_Click" />
-                        <Button Content="打开备份文件夹" Click="OpenBackupFolder_Click" />
-                        <TextBlock x:Name="BackupPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" Opacity="0.6" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="BackupPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" Opacity="0.6" VerticalAlignment="Center" />
+                            <Button x:Name="OpenBackupDirButton" Grid.Column="1" Content="打开备份目录" Click="OpenBackupDir_Click" />
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Content="收藏夹体检" Click="AuditBookmarks_Click" />
                             <Button Content="数据库体检" Click="AuditDatabase_Click" />

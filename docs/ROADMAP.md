@@ -4,6 +4,10 @@
 
 界面已接入 SRT、VTT 和 Markdown 字幕导出、视频章节导航、按游戏选择方向词库、快捷键冲突提示栏、布局预设选择及收藏夹体检。完整的游戏工作区自动切换、可视化布局编辑和多显示器/DPI 适配仍待验证。
 
+## Window #3
+
+已交付的 WinUI 功能包括复制 B 站动态链接（`BilibiliMomentLink`，T140）、校验备份包（`BackupSnapshotValidator`，T147）、快捷键配置导出与合并导入（`HotkeyProfileMerger`，T154）和打开备份目录（T161）。
+
 ## 基础体验
 - [x] 快捷键支持 Ctrl/Alt/Shift/Win 组合键；保留同键多操作以及已有单键绑定
 - [x] 游戏前台快捷键作用域、全局继承/独立覆盖与重复绑定提示（重复绑定是合法配置）

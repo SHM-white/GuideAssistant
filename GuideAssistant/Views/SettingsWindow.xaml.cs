@@ -524,6 +524,25 @@ public sealed partial class SettingsWindow : Window
         finally { SetBackupBusy(false); }
     }
 
+    private void OpenBackupDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dir = _backups.BackupDirectory;
+            System.IO.Directory.CreateDirectory(dir);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to open backup directory");
+            ShowBackupResult($"打开备份目录失败：{ex.Message}", true);
+        }
+    }
+
     private async void ValidateBackup_Click(object sender, RoutedEventArgs e)
     {
         SetBackupBusy(true);
