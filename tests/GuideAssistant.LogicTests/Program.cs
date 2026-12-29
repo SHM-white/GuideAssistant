@@ -713,3 +713,63 @@ static void TestGameDirectionLexicon()
 TestVideoChapterService();
 TestGameDirectionLexicon();
 Console.WriteLine("Video chapter and game direction lexicon tests passed.");
+
+void TestDatabaseMigrationValidator()
+{
+    var schema = DatabaseMigrationValidator.GetExpectedV6Schema();
+    Expect(schema.Count == 11 && schema.Keys.ToHashSet().SetEquals(BackupSnapshotValidator.BackupTables),
+        true, "v6 schema contains exactly the 11 backup tables");
+    Expect(schema["bookmarks"].SetEquals(["id", "game_id", "title", "url", "favicon_url", "tags", "notes",
+        "is_favorite", "created_at", "updated_at", "folder_id", "game_config_id"]) &&
+        schema["hotkey_profiles"].Contains("game_config_id"), true, "v6 schema includes migrated columns");
+    Expect(DatabaseMigrationValidator.ValidateSchema(schema, 6) is { TargetVersion: 6, Ok: true, Mismatches.Count: 0 },
+        true, "exact v6 schema passes validation");
+
+    var upperCaseSchema = schema.ToDictionary(table => table.Key.ToUpperInvariant(),
+        table => (IReadOnlySet<string>)table.Value.Select(column => column.ToUpperInvariant()).ToHashSet());
+    Expect(DatabaseMigrationValidator.ValidateSchema(upperCaseSchema) is { Ok: true, Mismatches.Count: 0 },
+        true, "v6 validation ignores table and column casing");
+
+    var driftedSchema = schema.ToDictionary(table => table.Key, table => table.Value);
+    driftedSchema.Remove("game_workspaces");
+    driftedSchema["legacy_table"] = new HashSet<string> { "id" };
+    driftedSchema["bookmarks"] = schema["bookmarks"].Where(column => column != "folder_id").Append("legacy_folder").ToHashSet();
+    var report = DatabaseMigrationValidator.ValidateSchema(driftedSchema, 5);
+    Expect(report is { TargetVersion: 6, Ok: false, Mismatches.Count: 5 } &&
+        report.Mismatches.Any(m => m is { Table: "game_workspaces", Kind: "MissingTable" }) &&
+        report.Mismatches.Any(m => m is { Table: "legacy_table", Kind: "UnexpectedTable" }) &&
+        report.Mismatches.Any(m => m is { Table: "bookmarks", Kind: "MissingColumn", Detail: "folder_id" }) &&
+        report.Mismatches.Any(m => m is { Table: "bookmarks", Kind: "UnexpectedColumn", Detail: "legacy_folder" }) &&
+        report.Mismatches.Any(m => m is { Table: "settings", Kind: "VersionMismatch" }),
+        true, "v6 validation reports table, column, and version mismatches");
+
+    var fullPlan = DatabaseMigrationValidator.PlanMissingMigrationSteps(0);
+    var afterV3 = DatabaseMigrationValidator.PlanMissingMigrationSteps(3);
+    Expect(fullPlan.Select(step => step.Split(' ', 2)[0]).SequenceEqual(["v1", "v3", "v4", "v5", "v6"]) &&
+        afterV3.SequenceEqual(fullPlan.Skip(2)) && DatabaseMigrationValidator.PlanMissingMigrationSteps(6).Count == 0,
+        true, "migration plan lists only the ordered steps after the starting version");
+
+    var snapshot = new BackupSnapshot
+    {
+        Tables = schema.ToDictionary(table => table.Key, table => new BackupTableData { Columns = table.Value.ToList() })
+    };
+    snapshot.Tables["settings"].Columns = ["key", "value"];
+    snapshot.Tables["settings"].Rows.Add([
+        JsonSerializer.SerializeToElement("db_version"), JsonSerializer.SerializeToElement("6")]);
+    DatabaseMigrationValidator.CrossCheckBackupCompatibility(snapshot, schema);
+
+    try
+    {
+        // This backup matches the synthetic schema used by the backup validator tests.
+        DatabaseMigrationValidator.CrossCheckBackupCompatibility(CreateBackupSnapshot(), backupSchema);
+    }
+    catch (InvalidDataException)
+    {
+        return;
+    }
+
+    throw new Exception("backup compatibility with schema drift: expected InvalidDataException");
+}
+
+TestDatabaseMigrationValidator();
+Console.WriteLine("Database migration validator tests passed.");
