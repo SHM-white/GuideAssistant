@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using GuideAssistant.Services;
 using GuideAssistant.Data;
@@ -208,6 +209,112 @@ public sealed partial class SettingsWindow : Window
     }
 
     // ── Hotkeys ──────────────────────────────────────────
+
+    private async void ExportHotkeys_Click(object sender, RoutedEventArgs e)
+    {
+        ExportHotkeysButton.IsEnabled = ImportHotkeysButton.IsEnabled = false;
+        HotkeyProfileStatusBar.IsOpen = false;
+        try
+        {
+            var bindings = _viewModel.GetDisplayedHotkeyBindings();
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedFileName = $"GuideAssistant-热键-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add("热键方案", new List<string> { ".json" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+
+            var entries = bindings.Select(binding => new HotkeyProfileEntry(
+                binding.ActionName, binding.ActionDisplay, binding.VirtualKey, binding.Modifiers, binding.DisplayText));
+            var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
+            });
+            await System.IO.File.WriteAllTextAsync(file.Path, json, new System.Text.UTF8Encoding(false));
+            ShowHotkeyProfileStatus(InfoBarSeverity.Success, $"已导出 {bindings.Count} 个动作的热键。文件：{file.Name}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Hotkey profile export failed");
+            ShowHotkeyProfileStatus(InfoBarSeverity.Error, $"导出热键失败：{ex.Message}");
+        }
+        finally
+        {
+            ExportHotkeysButton.IsEnabled = ImportHotkeysButton.IsEnabled = true;
+        }
+    }
+
+    private async void ImportHotkeys_Click(object sender, RoutedEventArgs e)
+    {
+        var scope = _viewModel.EditingGameConfigId;
+        ExportHotkeysButton.IsEnabled = ImportHotkeysButton.IsEnabled = false;
+        HotkeyProfileStatusBar.IsOpen = false;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+
+            var json = await System.IO.File.ReadAllTextAsync(file.Path);
+            var entries = JsonSerializer.Deserialize<List<HotkeyProfileEntry?>>(json)
+                ?? throw new JsonException("热键方案必须是 JSON 数组。");
+            var importedBindings = entries.Select(entry =>
+            {
+                if (entry is null || string.IsNullOrWhiteSpace(entry.ActionName) ||
+                    entry.VirtualKey is not int virtualKey || virtualKey is < 0 or > 0xFF ||
+                    entry.Modifiers is not int modifiers || modifiers < 0)
+                    throw new JsonException("热键方案包含无效的动作、虚拟键或修饰键。");
+
+                return new Models.HotkeyBinding
+                {
+                    ActionName = entry.ActionName,
+                    ActionDisplay = entry.ActionDisplay ?? string.Empty,
+                    VirtualKey = virtualKey,
+                    Modifiers = modifiers,
+                    DisplayText = entry.DisplayText ?? string.Empty
+                };
+            }).ToList();
+
+            if (_viewModel.EditingGameConfigId != scope)
+            {
+                ShowHotkeyProfileStatus(InfoBarSeverity.Warning, "编辑方案已切换，请重新导入热键。");
+                return;
+            }
+
+            int updatedCount = _viewModel.MergeHotkeyBindings(importedBindings);
+            ShowHotkeyProfileStatus(InfoBarSeverity.Success, $"热键方案已合并，更新了 {updatedCount} 个动作。");
+        }
+        catch (JsonException ex)
+        {
+            Log.Warning(ex, "Invalid hotkey profile JSON");
+            ShowHotkeyProfileStatus(InfoBarSeverity.Error, "热键方案 JSON 无效。请选择通过“导出热键”生成的文件。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Hotkey profile import failed");
+            ShowHotkeyProfileStatus(InfoBarSeverity.Error, $"导入合并失败：{ex.Message}");
+        }
+        finally
+        {
+            ExportHotkeysButton.IsEnabled = ImportHotkeysButton.IsEnabled = true;
+            UpdateHotkeyScopeUi();
+        }
+    }
+
+    private void ShowHotkeyProfileStatus(InfoBarSeverity severity, string message)
+    {
+        HotkeyProfileStatusBar.Severity = severity;
+        HotkeyProfileStatusBar.Message = message;
+        HotkeyProfileStatusBar.IsOpen = true;
+    }
+
+    private sealed record HotkeyProfileEntry(
+        string? ActionName, string? ActionDisplay, int? VirtualKey, int? Modifiers, string? DisplayText);
 
     private async void HotkeyRebind_Click(object sender, RoutedEventArgs e)
     {

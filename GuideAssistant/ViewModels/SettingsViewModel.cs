@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GuideAssistant.Data;
+using GuideAssistant.Models;
 using GuideAssistant.Services;
 using Serilog;
 
@@ -127,6 +128,45 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
         ScopeDescription = shared == 0
             ? baseHint + " 允许同键绑定多个动作。"
             : baseHint + $" 目前有 {shared} 组快捷键对应多个动作（允许）。";
+    }
+
+    internal List<HotkeyBinding> GetDisplayedHotkeyBindings()
+    {
+        var bindings = _hotkeyConfigManager.GetBindingsForScope(EditingGameConfigId)
+            .ToDictionary(binding => binding.ActionName, StringComparer.Ordinal);
+        return HotkeyRows.Select(row =>
+        {
+            bindings.TryGetValue(row.ActionName, out var binding);
+            return new HotkeyBinding
+            {
+                ActionName = row.ActionName,
+                ActionDisplay = row.DisplayName,
+                VirtualKey = binding?.VirtualKey ?? 0,
+                Modifiers = binding?.Modifiers ?? 0,
+                DisplayText = row.CurrentBinding
+            };
+        }).ToList();
+    }
+
+    internal int MergeHotkeyBindings(IEnumerable<HotkeyBinding> importedBindings)
+    {
+        var scope = EditingGameConfigId;
+        var currentBindings = GetDisplayedHotkeyBindings();
+        var mergedBindings = HotkeyProfileMerger.Merge(currentBindings, importedBindings);
+        int updatedCount = 0;
+        foreach (var (current, merged) in currentBindings.Zip(mergedBindings))
+        {
+            if (merged.VirtualKey == current.VirtualKey &&
+                (merged.VirtualKey == 0 || merged.Modifiers == current.Modifiers))
+                continue;
+
+            if (merged.VirtualKey == 0)
+                _hotkeyConfigManager.ClearBindingForScope(scope, merged.ActionName);
+            else
+                _hotkeyConfigManager.SaveBindingForScope(scope, merged.ActionName, merged.VirtualKey, merged.Modifiers);
+            updatedCount++;
+        }
+        return updatedCount;
     }
 
     public void StartKeyCapture(HotkeyRow? row)

@@ -30,14 +30,18 @@
                     <StackPanel Spacing="8" Padding="24,16">
                         <TextBlock Text="自定义快捷键" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8" />
                         <TextBlock Text="点击快捷键绑定 Ctrl/Alt/Shift/Win 组合键；同一组合键可对应多个操作，Esc 取消。" FontSize="12" Opacity="0.6" Margin="0,0,0,8" />
+                        <ComboBox x:Name="HotkeyScopeSelector" Header="编辑方案" MinWidth="220"
+                                  HorizontalAlignment="Left"
+                                  DisplayMemberPath="Name" SelectionChanged="HotkeyScope_SelectionChanged" />
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
-                            <ComboBox x:Name="HotkeyScopeSelector" Header="编辑方案" MinWidth="220"
-                                      DisplayMemberPath="Name" SelectionChanged="HotkeyScope_SelectionChanged" />
                             <Button x:Name="ResetGameHotkeysButton" Content="恢复继承全局"
-                                    VerticalAlignment="Bottom" Click="ResetGameHotkeys_Click" />
+                                    Click="ResetGameHotkeys_Click" />
+                            <Button x:Name="ExportHotkeysButton" Content="导出热键" Click="ExportHotkeys_Click" />
+                            <Button x:Name="ImportHotkeysButton" Content="导入合并" Click="ImportHotkeys_Click" />
                         </StackPanel>
                         <TextBlock x:Name="HotkeyScopeHint" FontSize="12" Opacity="0.7"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <InfoBar x:Name="HotkeyProfileStatusBar" IsOpen="False" Title="热键方案" />
                         <InfoBar x:Name="HotkeyConflictBar" Severity="Warning" IsOpen="False"
                                  IsClosable="False" Title="快捷键冲突提示" />
                         <ListView x:Name="HotkeyList" SelectionMode="None">
