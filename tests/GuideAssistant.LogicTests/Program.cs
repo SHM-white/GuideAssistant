@@ -883,3 +883,62 @@ static void TestAudioPipelineConcurrency()
 TestAudioPipelineCoordinator();
 TestAudioPipelineConcurrency();
 Console.WriteLine("Audio pipeline coordinator tests passed.");
+
+static void TestWorkspaceLayoutService()
+{
+    var presets = WorkspaceLayoutService.GetBuiltInPresets();
+    Expect(presets.Count == 4 && presets.Select(preset => preset.PresetId).ToHashSet()
+        .SetEquals(["desktop", "ultrawide", "compact", "split"]), true, "all four workspace presets are present");
+    foreach (var preset in presets)
+    {
+        Expect(!string.IsNullOrWhiteSpace(preset.DisplayName) && preset.Panels.Count == 4 &&
+            preset.Panels.Select(panel => panel.PanelId).ToHashSet().SetEquals(["toolbar", "subtitle", "direction", "webview"]) &&
+            preset.Panels.All(panel => panel.Width > 0 && panel.Height > 0),
+            true, $"{preset.PresetId} contains all four panels with usable dimensions");
+    }
+
+    var primary = new ScreenRect(0, 40, 1920, 1000);
+    var secondary = new ScreenRect(1920, 120, 1600, 900);
+    var profile = new WorkspaceLayoutProfile("custom", "Custom layout",
+    [
+        new("toolbar", 100, 80, 400, 60),
+        new("direction", 400, 320, 240, 160, Visible: false, DpiScale: 2.0)
+    ]);
+    var scaled = WorkspaceLayoutService.RemapToMonitors(profile, [primary], targetDpiScale: 1.5);
+    Expect(scaled.PresetId == profile.PresetId && scaled.DisplayName == profile.DisplayName &&
+        scaled.Panels.SequenceEqual([
+            new PanelLayout("toolbar", 150, 120, 600, 90, DpiScale: 1.5),
+            new PanelLayout("direction", 300, 240, 180, 120, Visible: false, DpiScale: 1.5)
+        ]), true, "remapping scales position and size from each panel's DPI and preserves visibility");
+
+    var savedPanel = new PanelLayout("webview", 2500, 150, 800, 600);
+    var secondaryLayout = profile with { Panels = [savedPanel] };
+    Expect(WorkspaceLayoutService.RemapToMonitors(secondaryLayout, [primary, secondary]).Panels.Single() == savedPanel,
+        true, "a panel on a connected secondary display keeps its bounds");
+    Expect(WorkspaceLayoutService.RemapToMonitors(secondaryLayout, [primary]).Panels.Single() ==
+        (savedPanel with { X = primary.Right - savedPanel.Width }),
+        true, "disconnecting the secondary display moves the panel fully onto the primary display");
+
+    var restored = WorkspaceLayoutService.DeserializeLayout(WorkspaceLayoutService.SerializeLayout(scaled));
+    Expect(restored.PresetId == scaled.PresetId && restored.DisplayName == scaled.DisplayName &&
+        restored.Panels.SequenceEqual(scaled.Panels), true, "workspace layout JSON round-trips all fields");
+
+    foreach (var invalidJson in new string?[]
+    {
+        null, "", " ", "null", "{", "[]", """{"Panels":[]}""", """{"PresetId":"custom"}""",
+        """{"PresetId":"custom","Panels":null}"""
+    })
+    {
+        try
+        {
+            WorkspaceLayoutService.DeserializeLayout(invalidJson);
+            throw new Exception("invalid workspace layout JSON: expected FormatException");
+        }
+        catch (FormatException)
+        {
+        }
+    }
+}
+
+TestWorkspaceLayoutService();
+Console.WriteLine("Workspace layout service tests passed.");
