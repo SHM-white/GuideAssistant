@@ -82,6 +82,15 @@
                         <Slider x:Name="OpacitySlider" Minimum="0.1" Maximum="1.0"
                         StepFrequency="0.05" Width="200" HorizontalAlignment="Left" />
                         <TextBlock x:Name="OpacityLabel" FontSize="12" Opacity="0.6" />
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ComboBox x:Name="LayoutPresetBox" MinWidth="160"
+                                          PlaceholderText="工作区布局预设" AutomationProperties.Name="工作区布局预设" />
+                                <Button x:Name="SaveLayoutPresetButton" Content="保存预设偏好" />
+                            </StackPanel>
+                            <TextBlock x:Name="LayoutPresetStatus" FontSize="12" Opacity="0.6"
+                                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 

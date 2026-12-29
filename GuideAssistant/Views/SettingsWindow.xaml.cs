@@ -402,5 +402,29 @@ public sealed partial class SettingsWindow : Window
             _viewModel.Opacity = e.NewValue;
             OpacityLabel.Text = _viewModel.OpacityLabel;
         };
+
+        const string presetKey = "workspace.layoutPresetId";
+        var settings = App.Services.GetRequiredService<SettingsService>();
+        var presets = WorkspaceLayoutService.GetBuiltInPresets();
+        var savedPresetId = settings.Get(presetKey);
+        LayoutPresetBox.DisplayMemberPath = nameof(WorkspaceLayoutProfile.DisplayName);
+        LayoutPresetBox.ItemsSource = presets;
+        LayoutPresetBox.SelectedItem = presets.FirstOrDefault(preset => preset.PresetId == savedPresetId)
+            ?? presets.FirstOrDefault();
+        SaveLayoutPresetButton.IsEnabled = LayoutPresetBox.SelectedItem is WorkspaceLayoutProfile;
+
+        LayoutPresetBox.SelectionChanged += (_, _) =>
+        {
+            SaveLayoutPresetButton.IsEnabled = LayoutPresetBox.SelectedItem is WorkspaceLayoutProfile;
+            LayoutPresetStatus.Text = "";
+        };
+        SaveLayoutPresetButton.Click += (_, _) =>
+        {
+            if (LayoutPresetBox.SelectedItem is WorkspaceLayoutProfile preset)
+            {
+                settings.Set(presetKey, preset.PresetId);
+                LayoutPresetStatus.Text = $"已保存预设偏好：{preset.DisplayName}";
+            }
+        };
     }
 }

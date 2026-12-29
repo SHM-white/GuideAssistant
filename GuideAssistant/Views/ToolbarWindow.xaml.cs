@@ -22,6 +22,8 @@ public sealed partial class ToolbarWindow : Window
     private readonly GameDetector _gameDetector;
     private readonly SettingsService _settings;
     private readonly WindowManager _windowManager;
+    private readonly DispatcherTimer _chapterRefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private SubtitleData? _chapterSubtitleData;
     private bool _suppressSelectionChanged;
     private bool _allowClose;
 
@@ -58,6 +60,11 @@ public sealed partial class ToolbarWindow : Window
         SubtitleSearchBox.TextChanged += SubtitleSearchBox_TextChanged;
         SubtitleDirectionOnlyCheck.Checked += SubtitleDirectionOnlyCheck_Changed;
         SubtitleDirectionOnlyCheck.Unchecked += SubtitleDirectionOnlyCheck_Changed;
+        _chapterRefreshTimer.Tick += (_, _) =>
+        {
+            if (AppWindow.IsVisible && !ReferenceEquals(_chapterSubtitleData, _subtitleService.CurrentSubtitleData))
+                RefreshChapters();
+        };
         WireViewModelEvents();
         WeakReferenceMessenger.Default.Register<SaveWindowStatesMessage>(this, (_, _) => SaveWindowState());
     }
@@ -87,6 +94,7 @@ public sealed partial class ToolbarWindow : Window
 
         Closed += (s, e) =>
         {
+            _chapterRefreshTimer.Stop();
             WeakReferenceMessenger.Default.UnregisterAll(this);
             Log.Information("ToolbarWindow closed");
         };
@@ -225,21 +233,30 @@ public sealed partial class ToolbarWindow : Window
 
     // ── Bookmarks Panel ──────────────────────────────────
 
-    private void ModeBookmarksBtn_Click(object sender, RoutedEventArgs e)
-    {
-        ModeBookmarksBtn.IsChecked = true;
-        ModeSubtitleBtn.IsChecked = false;
-        BookmarksPanel.Visibility = Visibility.Visible;
-        SubtitleSearchPanel.Visibility = Visibility.Collapsed;
-    }
+    private void ModeBookmarksBtn_Click(object sender, RoutedEventArgs e) => ShowPanel(BookmarksPanel);
 
     private void ModeSubtitleBtn_Click(object sender, RoutedEventArgs e)
     {
-        ModeBookmarksBtn.IsChecked = false;
-        ModeSubtitleBtn.IsChecked = true;
-        BookmarksPanel.Visibility = Visibility.Collapsed;
-        SubtitleSearchPanel.Visibility = Visibility.Visible;
+        ShowPanel(SubtitleSearchPanel);
         RefreshSubtitleSearch();
+    }
+
+    private void ModeChaptersBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPanel(ChaptersPanel);
+        RefreshChapters();
+        _chapterRefreshTimer.Start();
+    }
+
+    private void ShowPanel(Grid panel)
+    {
+        _chapterRefreshTimer.Stop();
+        ModeBookmarksBtn.IsChecked = panel == BookmarksPanel;
+        ModeSubtitleBtn.IsChecked = panel == SubtitleSearchPanel;
+        ModeChaptersBtn.IsChecked = panel == ChaptersPanel;
+        BookmarksPanel.Visibility = panel == BookmarksPanel ? Visibility.Visible : Visibility.Collapsed;
+        SubtitleSearchPanel.Visibility = panel == SubtitleSearchPanel ? Visibility.Visible : Visibility.Collapsed;
+        ChaptersPanel.Visibility = panel == ChaptersPanel ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SubtitleSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
@@ -319,7 +336,40 @@ public sealed partial class ToolbarWindow : Window
     private void SubtitleResultsList_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is SubtitleSearchResultItem item)
-            WeakReferenceMessenger.Default.Send(new SeekVideoMessage(item.FromSeconds));
+            NavigateToTimestamp(item.FromSeconds);
+    }
+
+    private void RefreshChapters()
+    {
+        _chapterSubtitleData = _subtitleService.CurrentSubtitleData;
+        var chapters = VideoChapterService.BuildFromSubtitleGaps(_chapterSubtitleData);
+        ChaptersList.ItemsSource = chapters.Select(chapter => new VideoChapterListItem(
+            chapter.StartSeconds, VideoChapterService.FormatTimestamp(chapter.StartSeconds), chapter.Title)).ToList();
+        ChaptersStatus.Text = chapters.Count == 0 ? "当前没有可用的字幕章节" : $"共 {chapters.Count} 个章节（点击跳转播放）";
+    }
+
+    private void ChaptersList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (!ReferenceEquals(_chapterSubtitleData, _subtitleService.CurrentSubtitleData))
+        {
+            RefreshChapters();
+            return;
+        }
+
+        if (e.ClickedItem is VideoChapterListItem item)
+        {
+            var videoUrl = _tabManager.ActiveTab?.Url;
+            var timestampUrl = SiteAdapterRegistry.BuildTimestampUrl(videoUrl, item.StartSeconds);
+            NavigateToTimestamp(item.StartSeconds, timestampUrl);
+        }
+    }
+
+    private void NavigateToTimestamp(double seconds, string? timestampUrl = null)
+    {
+        if (!string.IsNullOrEmpty(timestampUrl) && timestampUrl != _tabManager.ActiveTab?.Url)
+            _viewModel.NavigateCommand.Execute(timestampUrl);
+        else
+            WeakReferenceMessenger.Default.Send(new SeekVideoMessage(seconds));
     }
 
     private void InitializeBookmarksPanel() => RefreshBookmarksPanel();
@@ -677,3 +727,5 @@ public sealed class SubtitleSearchResultItem
     public string DirectionBadge { get; init; } = "";
     public string ContextSnippet { get; init; } = "";
 }
+
+public sealed record VideoChapterListItem(double StartSeconds, string TimeLabel, string Title);

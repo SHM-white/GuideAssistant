@@ -117,6 +117,8 @@
                                   Height="28" Padding="10,0" FontSize="12" Click="ModeBookmarksBtn_Click" />
                     <ToggleButton x:Name="ModeSubtitleBtn" Content="字幕检索"
                                   Height="28" Padding="10,0" FontSize="12" Click="ModeSubtitleBtn_Click" />
+                    <ToggleButton x:Name="ModeChaptersBtn" Content="章节"
+                                  Height="28" Padding="10,0" FontSize="12" Click="ModeChaptersBtn_Click" />
                 </StackPanel>
 
                 <Grid x:Name="BookmarksPanel" Grid.Row="1" RowSpacing="4">
@@ -229,6 +231,27 @@
                                     <TextBlock Text="{x:Bind Content}" FontSize="12" TextWrapping="Wrap" />
                                     <TextBlock Text="{x:Bind ContextSnippet}" FontSize="11"
                                                Opacity="0.65" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
+                <Grid x:Name="ChaptersPanel" Grid.Row="1" Visibility="Collapsed" RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="ChaptersStatus" Margin="8,4,8,0" FontSize="11"
+                               Opacity="0.65" TextWrapping="Wrap" />
+                    <ListView x:Name="ChaptersList" Grid.Row="1" Margin="4,0,4,4"
+                              AutomationProperties.Name="视频章节" IsItemClickEnabled="True"
+                              SelectionMode="None" ItemClick="ChaptersList_ItemClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="views:VideoChapterListItem">
+                                <StackPanel Spacing="8" Orientation="Horizontal">
+                                    <TextBlock Text="{x:Bind TimeLabel}" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock Text="{x:Bind Title}" FontSize="12" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListView.ItemTemplate>
