@@ -136,13 +136,17 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="13" Margin="0,0,6,0" />
-                            <TextBlock Text="收藏夹" FontWeight="SemiBold" FontSize="13"
-                                       VerticalAlignment="Center" />
+                        <StackPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="13" Margin="0,0,6,0" />
+                                <TextBlock Text="收藏夹" FontWeight="SemiBold" FontSize="13"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="BookmarkCountText" FontSize="11"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                         <AutoSuggestBox x:Name="SearchBox" Grid.Column="1"
-                                        PlaceholderText="搜索..."
+                                        PlaceholderText="搜索标题 / 标签 / 备注..."
                                         Width="160" Height="28" FontSize="12"
                                         TextChanged="SearchBox_TextChanged"
                                         QuerySubmitted="SearchBox_QuerySubmitted" />

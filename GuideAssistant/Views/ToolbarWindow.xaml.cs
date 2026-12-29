@@ -394,14 +394,16 @@ public sealed partial class ToolbarWindow : Window
 
     private void RefreshBookmarksPanel()
     {
-        var allBookmarks = string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText)
-            ? _bookmarkService.GetAll()
-            : _bookmarkService.Search(_viewModel.BookmarkSearchText);
+        var searchText = _viewModel.BookmarkSearchText ?? string.Empty;
+        var isSearching = !string.IsNullOrWhiteSpace(searchText);
+        var allBookmarks = isSearching
+            ? _bookmarkService.Search(searchText)
+            : _bookmarkService.GetAll();
 
         var folders = _bookmarkService.GetAllFolders();
         _bookmarkRootNodes = new ObservableCollection<BookmarkTreeNode>();
 
-        if (!string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText))
+        if (isSearching)
         {
             var searchFolder = new BookmarkTreeNode
             {
@@ -492,6 +494,7 @@ public sealed partial class ToolbarWindow : Window
         }
 
         BookmarksTreeView.ItemsSource = _bookmarkRootNodes;
+        BookmarkCountText.Text = isSearching ? $"匹配 {allBookmarks.Count} 条" : $"共 {allBookmarks.Count} 条";
     }
 
     private static BookmarkTreeNode CreateBookmarkNode(Bookmark bm)
@@ -513,8 +516,14 @@ public sealed partial class ToolbarWindow : Window
 
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        if (_viewModel != null && args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
-            _viewModel.SearchBookmarksCommand.Execute(sender.Text);
+        if (_viewModel == null)
+            return;
+
+        var searchText = sender.Text;
+        var clearedSearch = string.IsNullOrWhiteSpace(searchText)
+            && !string.IsNullOrWhiteSpace(_viewModel.BookmarkSearchText);
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput || clearedSearch)
+            _viewModel.SearchBookmarksCommand.Execute(searchText);
     }
 
     private void BookmarkGrouping_SelectionChanged(object sender, SelectionChangedEventArgs e)
