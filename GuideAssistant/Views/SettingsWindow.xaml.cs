@@ -363,6 +363,40 @@ public sealed partial class SettingsWindow : Window
             .Replace('\n', ' ');
     }
 
+    private void CopyHotkeysCsv_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var csv = new System.Text.StringBuilder("动作,快捷键\r\n");
+            foreach (var row in _viewModel.HotkeyRows)
+            {
+                csv.Append(EscapeCsvCell(row.DisplayName ?? string.Empty))
+                    .Append(',')
+                    .Append(EscapeCsvCell(row.CurrentBinding ?? string.Empty))
+                    .Append("\r\n");
+            }
+
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(csv.ToString());
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            ShowHotkeyProfileStatus(InfoBarSeverity.Success, "当前热键方案已复制为 CSV。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Hotkey profile CSV copy failed");
+            ShowHotkeyProfileStatus(InfoBarSeverity.Error, $"复制热键摘要失败：{ex.Message}");
+        }
+
+        static string EscapeCsvCell(string value)
+        {
+            if (value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) < 0)
+                return value;
+
+            return $"\"{value.Replace("\"", "\"\"")}\"";
+        }
+    }
+
     private void ShowHotkeyProfileStatus(InfoBarSeverity severity, string message)
     {
         HotkeyProfileStatusBar.Severity = severity;
