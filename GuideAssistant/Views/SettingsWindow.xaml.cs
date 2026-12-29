@@ -296,6 +296,33 @@ public sealed partial class SettingsWindow : Window
         BackupResult.IsOpen = true;
     }
 
+    private void AuditBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var bookmarks = App.Services.GetRequiredService<BookmarkService>().GetAll();
+            var report = BookmarkAuditService.Audit(bookmarks);
+            var issueCount = report.Issues.Count;
+            var healthyCount = bookmarks.Count - report.Issues.Select(issue => issue.BookmarkId).Distinct().Count();
+            var summary = $"收藏夹体检：共 {bookmarks.Count} 条，健康 {healthyCount} 条，问题 {issueCount} 项。";
+            if (issueCount > 0)
+            {
+                var countsByKind = report.Issues.GroupBy(issue => issue.Kind)
+                    .Select(group => $"{group.Key} {group.Count()} 项");
+                summary += $"分类：{string.Join("、", countsByKind)}。";
+            }
+
+            BackupResult.Severity = issueCount == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+            BackupResult.Message = summary;
+            BackupResult.IsOpen = true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Bookmark audit failed");
+            ShowBackupResult($"收藏夹体检失败：{ex.Message}", true);
+        }
+    }
+
     private void SetBackupBusy(bool busy)
     {
         ExportDataButton.IsEnabled = ImportDataButton.IsEnabled = !busy;

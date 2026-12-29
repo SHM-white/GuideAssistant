@@ -69,6 +69,9 @@ public sealed partial class MainWindow : Window
         _windowManager = windowManager;
         _subtitleService = subtitleService;
         _directionService = directionService;
+        var settings = App.Services.GetRequiredService<SettingsService>();
+        var profileId = settings.Get("direction.lexiconProfileId");
+        _directionService.ActiveLexiconProfileId = GameDirectionLexicon.FindProfile(profileId) is null ? null : profileId;
         _gameDetector = gameDetector;
         _hotkeyService = hotkeyService;
         _hotkeyConfigManager = hotkeyConfigManager;

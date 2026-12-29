@@ -113,6 +113,7 @@
                         <Button x:Name="CancelImportButton" Content="取消待导入备份" Click="CancelImport_Click" />
                         <Button Content="打开备份文件夹" Click="OpenBackupFolder_Click" />
                         <TextBlock x:Name="BackupPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" Opacity="0.6" />
+                        <Button Content="收藏夹体检" Click="AuditBookmarks_Click" />
                         <InfoBar x:Name="BackupResult" IsOpen="False" IsClosable="True" />
                     </StackPanel>
                 </ScrollViewer>
