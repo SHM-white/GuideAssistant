@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
@@ -20,6 +20,8 @@
     <Compile Include="../../GuideAssistant/Services/SubtitleSearchIndex.cs" Link="SubtitleSearchIndex.cs" />
     <Compile Include="../../GuideAssistant/Services/MonitorBoundsClamper.cs" Link="MonitorBoundsClamper.cs" />
     <Compile Include="../../GuideAssistant/Services/WorkspaceLayoutService.cs" Link="WorkspaceLayoutService.cs" />
+    <Compile Include="../../GuideAssistant/Models/GameConfig.cs" Link="GameConfig.cs" />
+    <Compile Include="../../GuideAssistant/Services/GameWorkspaceSwitcher.cs" Link="GameWorkspaceSwitcher.cs" />
     <Compile Include="../../GuideAssistant/Services/VideoProgressPolicy.cs" Link="VideoProgressPolicy.cs" />
     <Compile Include="../../GuideAssistant/Services/TabLifecyclePolicy.cs" Link="TabLifecyclePolicy.cs" />
     <Compile Include="../../GuideAssistant/Services/SiteAdapterRegistry.cs" Link="SiteAdapterRegistry.cs" />

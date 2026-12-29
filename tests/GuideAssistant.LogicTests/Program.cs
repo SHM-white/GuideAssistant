@@ -1080,3 +1080,115 @@ static void TestSubtitleExporter()
 
 TestSubtitleExporter();
 Console.WriteLine("Subtitle exporter tests passed.");
+
+static void TestGameWorkspaceSwitcher()
+{
+    var switcher = new GameWorkspaceSwitcher();
+    var gameA = new GameConfig { Id = 10, GameName = "Game A" };
+    var gameB = new GameConfig { Id = 20, GameName = "Game B" };
+    var older = new DateTime(2026, 1, 1);
+    var newer = older.AddDays(1);
+    var monitor = new ScreenRect(0, 40, 1920, 1000);
+    var gameLayout = new WorkspaceLayoutProfile("game:10", "Game A layout",
+        [new("webview", 2500, 100, 400, 200)]);
+    var defaultLayout = new WorkspaceLayoutProfile("custom", "Default layout",
+        [new("toolbar", 100, 80, 400, 60)]);
+    const string videoUrl = "https://www.bilibili.com/video/BV1xx411c7mD";
+
+    var desktopRequest = new WorkspaceSwitchRequest(
+        ActiveGame: null,
+        DefaultHotkeys:
+        [
+            new() { ActionName = "open", VirtualKey = 65 },
+            new() { ActionName = "close", VirtualKey = 66 },
+            new() { ActionName = "toggle", VirtualKey = 67 }
+        ],
+        GameHotkeyProfiles:
+        [
+            new() { GameId = 10, Bindings = [new() { ActionName = "open", VirtualKey = 75 }] },
+            new()
+            {
+                GameConfigId = 10,
+                Bindings =
+                [
+                    new() { ActionName = "open", VirtualKey = 70 },
+                    new() { ActionName = "close", VirtualKey = 0 }
+                ]
+            },
+            new() { GameId = 20, Bindings = [new() { ActionName = "open", VirtualKey = 80 }] }
+        ],
+        SavedLayouts: [gameLayout],
+        DefaultLayout: null,
+        Monitors: [monitor],
+        TargetDpiScale: 1.5,
+        Bookmarks:
+        [
+            new() { Id = 5, GameConfigId = 10, IsFavorite = true, UpdatedAt = newer },
+            new() { Id = 2, GameConfigId = 10, GameId = 20, UpdatedAt = newer.AddDays(1) },
+            new() { Id = 4, GameId = 10, IsFavorite = true, UpdatedAt = older },
+            new() { Id = 3, GameConfigId = 10, IsFavorite = true, UpdatedAt = newer },
+            new() { Id = 6, GameConfigId = 20, GameId = 10 },
+            new() { Id = 1 }
+        ],
+        LastVideoUrl: null,
+        LastVideoSeconds: 0,
+        LastVideoDurationSeconds: 0);
+
+    var desktop = switcher.SwitchTo(desktopRequest);
+    Expect(desktop is { GameConfigId: null, GameName: "Desktop", WasChanged: true, ResumeVideoUrl: null } &&
+        switcher.CurrentGameConfigId is null && desktop.Layout.PresetId == "desktop" &&
+        desktop.EffectiveHotkeys.Select(binding => binding.VirtualKey).SequenceEqual([65, 66, 67]) &&
+        desktop.ScopedBookmarks.Select(bookmark => bookmark.Id).SequenceEqual([1]),
+        true, "the first desktop switch uses default hotkeys, the built-in layout, and desktop bookmarks");
+    Expect(switcher.SwitchTo(desktopRequest).WasChanged, false, "repeating the desktop switch reports no change");
+    Expect(switcher.SwitchTo(desktopRequest, forceRefresh: true).WasChanged, true, "forcing a desktop refresh reports a change");
+
+    var gameARequest = desktopRequest with
+    {
+        ActiveGame = gameA,
+        DefaultLayout = defaultLayout,
+        LastVideoUrl = videoUrl + "?p=2",
+        LastVideoSeconds = 42.75,
+        LastVideoDurationSeconds = 120
+    };
+    var gameAPlan = switcher.SwitchTo(gameARequest);
+    Expect(gameAPlan is { GameConfigId: 10, GameName: "Game A", WasChanged: true } && switcher.CurrentGameConfigId == 10 &&
+        gameAPlan.EffectiveHotkeys.Select(binding => binding.VirtualKey).SequenceEqual([70, 0, 67]),
+        true, "Game A prefers the GameConfigId profile, preserves disabled bindings, and inherits missing bindings");
+    Expect(gameAPlan.Layout.PresetId == "game:10" && gameAPlan.Layout.Panels.Single() ==
+        new PanelLayout("webview", 1320, 150, 600, 300, DpiScale: 1.5),
+        true, "Game A uses its saved layout and remaps the panel inside the monitor bounds at the target DPI");
+    Expect(gameAPlan.ScopedBookmarks.Select(bookmark => bookmark.Id).SequenceEqual([3, 5, 4, 2]),
+        true, "Game A includes current and legacy bookmarks ordered by favorite, update time, and ID");
+    Expect(gameAPlan.ResumeVideoUrl == videoUrl + "?p=2&t=42", true, "eligible Bilibili progress adds a timestamp");
+
+    var namedLayout = gameLayout with { PresetId = "GAME A" };
+    var namedPlan = switcher.SwitchTo(gameARequest with { SavedLayouts = [namedLayout] });
+    Expect(!namedPlan.WasChanged && namedPlan.Layout.PresetId == namedLayout.PresetId,
+        true, "a repeated game switch still computes the plan and matches a preset by name ignoring case");
+
+    var gameBRequest = gameARequest with { ActiveGame = gameB, LastVideoUrl = videoUrl + "?t=30" };
+    var gameBPlan = switcher.SwitchTo(gameBRequest);
+    Expect(gameBPlan is { GameConfigId: 20, GameName: "Game B", WasChanged: true } && switcher.CurrentGameConfigId == 20 &&
+        gameBPlan.EffectiveHotkeys.Select(binding => binding.VirtualKey).SequenceEqual([80, 66, 67]) &&
+        gameBPlan.Layout.PresetId == defaultLayout.PresetId &&
+        gameBPlan.ScopedBookmarks.Select(bookmark => bookmark.Id).SequenceEqual([6]),
+        true, "Game B uses the legacy hotkey profile, the default layout, and its own bookmarks");
+    Expect(gameBPlan.ResumeVideoUrl is null, true, "an explicit timestamp suppresses automatic resume");
+    var nearEndPlan = switcher.SwitchTo(gameBRequest with { LastVideoUrl = videoUrl, LastVideoSeconds = 115 });
+    Expect(!nearEndPlan.WasChanged && nearEndPlan.ResumeVideoUrl is null, true, "near-complete progress suppresses automatic resume");
+
+    var restoredDesktop = switcher.SwitchTo(desktopRequest);
+    Expect(restoredDesktop.WasChanged && switcher.CurrentGameConfigId is null && restoredDesktop.Layout.PresetId == "desktop" &&
+        restoredDesktop.EffectiveHotkeys.Select(binding => binding.VirtualKey).SequenceEqual([65, 66, 67]) &&
+        restoredDesktop.ScopedBookmarks.Select(bookmark => bookmark.Id).SequenceEqual([1]),
+        true, "returning to desktop restores default hotkeys, the built-in layout, and desktop bookmarks");
+
+    switcher.SwitchTo(gameARequest);
+    switcher.Reset();
+    Expect(switcher.CurrentGameConfigId is null && switcher.SwitchTo(desktopRequest).WasChanged,
+        true, "reset clears the active game and makes the next desktop switch report a change");
+}
+
+TestGameWorkspaceSwitcher();
+Console.WriteLine("Game workspace switcher tests passed.");
