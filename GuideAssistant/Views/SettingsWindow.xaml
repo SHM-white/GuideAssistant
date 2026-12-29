@@ -116,6 +116,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Content="收藏夹体检" Click="AuditBookmarks_Click" />
                             <Button Content="数据库体检" Click="AuditDatabase_Click" />
+                            <Button Content="导出收藏夹 MD" Click="ExportBookmarksMarkdown_Click" />
                         </StackPanel>
                         <InfoBar x:Name="BackupResult" IsOpen="False" IsClosable="True" />
                     </StackPanel>

@@ -414,6 +414,57 @@ public sealed partial class SettingsWindow : Window
         finally { SetBackupBusy(false); }
     }
 
+    private async void ExportBookmarksMarkdown_Click(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        button.IsEnabled = false;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedFileName = $"GuideAssistant-收藏夹-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add("Markdown", new List<string> { ".md" });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+
+            var bookmarks = App.Services.GetRequiredService<BookmarkService>().GetAll();
+            var markdown = new System.Text.StringBuilder().AppendLine("# 收藏夹");
+            foreach (var group in bookmarks.GroupBy(bookmark =>
+                string.IsNullOrWhiteSpace(bookmark.GameName) ? "通用" : bookmark.GameName.Trim()))
+            {
+                markdown.AppendLine().AppendLine($"## {EscapeMarkdownText(group.Key)}").AppendLine();
+                foreach (var bookmark in group)
+                {
+                    var title = EscapeMarkdownText(string.IsNullOrWhiteSpace(bookmark.Title) ? bookmark.Url : bookmark.Title);
+                    var url = System.Text.RegularExpressions.Regex.Replace(bookmark.Url?.Trim() ?? "", @"[\s\\()<>&]", match =>
+                        char.IsWhiteSpace(match.Value[0]) ? Uri.EscapeDataString(match.Value) : "\\" + match.Value);
+                    markdown.Append($"- [{title}]({url})");
+                    if (bookmark.IsFavorite) markdown.Append(" ★");
+                    if (!string.IsNullOrWhiteSpace(bookmark.Tags)) markdown.Append($" · 标签：{EscapeMarkdownText(bookmark.Tags)}");
+                    if (!string.IsNullOrWhiteSpace(bookmark.Notes)) markdown.Append($" · 备注：{EscapeMarkdownText(bookmark.Notes)}");
+                    markdown.AppendLine();
+                }
+            }
+
+            await System.IO.File.WriteAllTextAsync(file.Path, markdown.ToString(), new System.Text.UTF8Encoding(false));
+            ShowBackupResult($"已导出 {bookmarks.Count} 条收藏夹记录。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Bookmark Markdown export failed");
+            ShowBackupResult($"导出收藏夹失败：{ex.Message}", true);
+        }
+        finally { button.IsEnabled = true; }
+
+        static string EscapeMarkdownText(string? text)
+        {
+            var singleLine = System.Text.RegularExpressions.Regex.Replace(text?.Trim() ?? "", @"\s*[\r\n]+\s*", " ");
+            return System.Text.RegularExpressions.Regex.Replace(singleLine, @"[\\\[\]*_`<>&#~]", match => "\\" + match.Value);
+        }
+    }
+
     private async void ImportData_Click(object sender, RoutedEventArgs e)
     {
         SetBackupBusy(true);
