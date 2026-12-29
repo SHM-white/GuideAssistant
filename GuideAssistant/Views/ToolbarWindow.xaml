@@ -190,12 +190,23 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="SubtitleSearchBox"
                                  PlaceholderText="搜索字幕"
                                  AutomationProperties.Name="搜索字幕" />
                         <CheckBox x:Name="SubtitleDirectionOnlyCheck" Grid.Column="1"
                                   Content="仅方位" MinWidth="0" VerticalAlignment="Center" />
+                        <DropDownButton x:Name="SubtitleExportButton" Grid.Column="2"
+                                        Content="导出" FontSize="12" Padding="8,4" VerticalAlignment="Center">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="导出 SRT" Click="ExportSrt_Click" />
+                                    <MenuFlyoutItem Text="导出 WebVTT" Click="ExportVtt_Click" />
+                                    <MenuFlyoutItem Text="导出 Markdown" Click="ExportMarkdown_Click" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
                     </Grid>
                     <TextBlock x:Name="SubtitleSearchStatus" Grid.Row="1" Margin="8,0"
                                FontSize="11" Opacity="0.65" TextWrapping="Wrap" />

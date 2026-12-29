@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Serilog;
 using System.Collections.ObjectModel;
+using System.Text;
 using CommunityToolkit.Mvvm.Messaging;
 
 namespace GuideAssistant.Views;
@@ -246,6 +247,51 @@ public sealed partial class ToolbarWindow : Window
 
     private void SubtitleDirectionOnlyCheck_Changed(object sender, RoutedEventArgs e) =>
         RefreshSubtitleSearch();
+
+    private async void ExportSrt_Click(object sender, RoutedEventArgs e) =>
+        await ExportSubtitlesAsync("SRT", ".srt", SubtitleExporter.ToSrt);
+
+    private async void ExportVtt_Click(object sender, RoutedEventArgs e) =>
+        await ExportSubtitlesAsync("WebVTT", ".vtt", SubtitleExporter.ToVtt);
+
+    private async void ExportMarkdown_Click(object sender, RoutedEventArgs e) =>
+        await ExportSubtitlesAsync("Markdown", ".md",
+            data => SubtitleExporter.ToMarkdown(data, _tabManager.ActiveTab?.Url));
+
+    private async Task ExportSubtitlesAsync(string format, string extension, Func<SubtitleData, string> export)
+    {
+        var data = _subtitleService.CurrentSubtitleData;
+        if (data?.Items is not { Count: > 0 })
+        {
+            SubtitleSearchStatus.Text = "当前没有可导出的字幕";
+            return;
+        }
+
+        SubtitleExportButton.IsEnabled = false;
+        try
+        {
+            var content = export(data);
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = "字幕" };
+            picker.FileTypeChoices.Add(format, new List<string> { extension });
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+
+            await Windows.Storage.FileIO.WriteBytesAsync(file, Encoding.UTF8.GetBytes(content));
+            SubtitleSearchStatus.Text = $"已导出到 {file.Name}";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Subtitle export failed for {Format}", format);
+            SubtitleSearchStatus.Text = "字幕导出失败，请重试";
+        }
+        finally
+        {
+            SubtitleExportButton.IsEnabled = true;
+        }
+    }
 
     private void RefreshSubtitleSearch()
     {

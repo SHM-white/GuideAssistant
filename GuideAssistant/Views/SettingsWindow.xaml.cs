@@ -153,6 +153,56 @@ public sealed partial class SettingsWindow : Window
     {
         ResetGameHotkeysButton.IsEnabled = _viewModel.EditingGameConfigId is not null;
         HotkeyScopeHint.Text = _viewModel.ScopeDescription;
+        UpdateHotkeyConflictHint();
+    }
+
+    private void UpdateHotkeyConflictHint()
+    {
+        var profile = new Models.HotkeyProfile
+        {
+            Bindings = _viewModel.HotkeyRows
+                .Where(r => !string.IsNullOrWhiteSpace(r.CurrentBinding) && r.CurrentBinding != "未绑定")
+                .Select(r => new Models.HotkeyBinding
+                {
+                    ActionName = r.ActionName,
+                    ActionDisplay = r.DisplayName,
+                    DisplayText = r.CurrentBinding
+                })
+                .ToList()
+        };
+
+        var advisories = HotkeyConflictAnalyzer.Analyze(profile).Advisories
+            .Where(a => a.Code != "EMPTY_BINDING")
+            .ToList();
+        if (advisories.Count == 0)
+        {
+            HotkeyConflictBar.IsOpen = false;
+            return;
+        }
+
+        HotkeyConflictBar.Severity = advisories.Any(a => a.Severity == HotkeyAdvisorySeverity.Critical)
+            ? InfoBarSeverity.Error
+            : advisories.Any(a => a.Severity == HotkeyAdvisorySeverity.Warning)
+                ? InfoBarSeverity.Warning
+                : InfoBarSeverity.Informational;
+
+        var actionNames = _viewModel.HotkeyRows.ToDictionary(r => r.ActionName, r => r.DisplayName, StringComparer.Ordinal);
+        string Label(string code) => code switch
+        {
+            "OS_RESERVED" => "系统保留快捷键",
+            "DUPLICATE_CHORD" => "同键多操作（允许）",
+            "MODIFIER_SHADOWING" => "组合键可能触发单键",
+            _ => code
+        };
+
+        var details = advisories.Take(4).Select(a =>
+        {
+            var names = string.Join(" / ", a.Actions.Select(id => actionNames.TryGetValue(id, out var d) ? d : id));
+            return $"{Label(a.Code)}：{a.Chord}（{names}）";
+        });
+        HotkeyConflictBar.Title = $"检测到 {advisories.Count} 条快捷键提示";
+        HotkeyConflictBar.Message = string.Join("；", details) + (advisories.Count > 4 ? "；…" : "");
+        HotkeyConflictBar.IsOpen = true;
     }
 
     // ── Hotkeys ──────────────────────────────────────────

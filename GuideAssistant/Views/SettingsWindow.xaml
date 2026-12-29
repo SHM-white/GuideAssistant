@@ -38,6 +38,8 @@
                         </StackPanel>
                         <TextBlock x:Name="HotkeyScopeHint" FontSize="12" Opacity="0.7"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <InfoBar x:Name="HotkeyConflictBar" Severity="Warning" IsOpen="False"
+                                 IsClosable="False" Title="快捷键冲突提示" />
                         <ListView x:Name="HotkeyList" SelectionMode="None">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="local:HotkeyRow">
