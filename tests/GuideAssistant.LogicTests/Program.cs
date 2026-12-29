@@ -1015,3 +1015,68 @@ static void TestHotkeyConflictAnalyzer()
 
 TestHotkeyConflictAnalyzer();
 Console.WriteLine("Hotkey conflict analyzer tests passed.");
+
+static void TestSubtitleExporter()
+{
+    var subtitles = new SubtitleData
+    {
+        Items =
+        [
+            new() { From = 12.345, To = 15.006, Content = "  往东北走\n上楼  " },
+            new() { From = 3661.007, To = 3662.09, Content = "Open the door" }
+        ]
+    };
+
+    var srt = SubtitleExporter.ToSrt(subtitles);
+    var vtt = SubtitleExporter.ToVtt(subtitles);
+    Expect(srt == "1\n00:00:12,345 --> 00:00:15,006\n  往东北走\n上楼  \n\n" +
+        "2\n01:01:01,007 --> 01:01:02,090\nOpen the door\n\n",
+        true, "SRT numbers the cues and uses comma-separated milliseconds");
+    Expect(vtt == "WEBVTT\n\n00:00:12.345 --> 00:00:15.006\n  往东北走\n上楼  \n\n" +
+        "01:01:01.007 --> 01:01:02.090\nOpen the door\n\n",
+        true, "WebVTT includes its header and uses period-separated milliseconds");
+
+    foreach (var newline in new[] { "\n", "\r\n" })
+    {
+        ExpectCues(SubtitleExporter.ParseSrt(srt.Replace("\n", newline)), "SRT", newline);
+        ExpectCues(SubtitleExporter.ParseVtt(vtt.Replace("\n", newline)), "WebVTT", newline);
+    }
+
+    var styledCue = SubtitleExporter.ParseVtt("\uFEFFWEBVTT example\r\n\r\nNOTE intro\r\nignored\r\n\r\n" +
+        "first-cue\r\n00:12.345 --> 00:15.006 align:start\r\nfirst line\r\nsecond line");
+    Expect(styledCue.Items.Count == 1 && styledCue.Items[0] is
+        { From: 12.345, To: 15.006, Content: "first line\nsecond line" },
+        true, "WebVTT parses short timestamps and handles cue identifiers, settings, and notes");
+
+    const string videoUrl = "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=1#reply";
+    var markdown = SubtitleExporter.ToMarkdown(subtitles, videoUrl);
+    Expect(markdown == "- [00:00:12.345](https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=12#reply) **[东北]** 往东北走 上楼\n" +
+        "- [01:01:01.007](https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=3661#reply) Open the door\n",
+        true, "Markdown links timestamps and adds direction badges to trimmed cue text");
+    Expect(SubtitleExporter.ToMarkdown(subtitles, "invalid URL", includeDirections: false) ==
+        "- 00:00:12.345 往东北走 上楼\n- 01:01:01.007 Open the door\n",
+        true, "Markdown supports plain timestamps and disabled direction badges");
+
+    foreach (var empty in new SubtitleData?[] { null, new() })
+    {
+        Expect(SubtitleExporter.ToSrt(empty) == "" && SubtitleExporter.ToVtt(empty) == "WEBVTT\n\n" &&
+            SubtitleExporter.ToMarkdown(empty) == "", true, "empty subtitle exports remain valid");
+    }
+
+    foreach (var blank in new string?[] { null, "", " \r\n" })
+    {
+        Expect(SubtitleExporter.ParseSrt(blank).Items.Count == 0 && SubtitleExporter.ParseVtt(blank).Items.Count == 0,
+            true, "null and blank subtitle inputs parse as empty");
+    }
+    Expect(SubtitleExporter.ParseVtt("WEBVTT\n\n").Items.Count == 0, true, "a WebVTT header without cues parses as empty");
+
+    void ExpectCues(SubtitleData parsed, string format, string newline)
+    {
+        Expect(parsed.Items.Select(item => (item.From, item.To, item.Content))
+            .SequenceEqual(subtitles.Items.Select(item => (item.From, item.To, item.Content))),
+            true, $"{format} round-trips exact times and cue text with {(newline == "\n" ? "LF" : "CRLF")}");
+    }
+}
+
+TestSubtitleExporter();
+Console.WriteLine("Subtitle exporter tests passed.");

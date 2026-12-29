@@ -16,6 +16,7 @@
     <Compile Include="../../GuideAssistant/Models/SubtitleModels.cs" Link="SubtitleModels.cs" />
     <Compile Include="../../GuideAssistant/Models/VideoChapter.cs" Link="VideoChapter.cs" />
     <Compile Include="../../GuideAssistant/Services/VideoChapterService.cs" Link="VideoChapterService.cs" />
+    <Compile Include="../../GuideAssistant/Services/SubtitleExporter.cs" Link="SubtitleExporter.cs" />
     <Compile Include="../../GuideAssistant/Services/SubtitleSearchIndex.cs" Link="SubtitleSearchIndex.cs" />
     <Compile Include="../../GuideAssistant/Services/MonitorBoundsClamper.cs" Link="MonitorBoundsClamper.cs" />
     <Compile Include="../../GuideAssistant/Services/WorkspaceLayoutService.cs" Link="WorkspaceLayoutService.cs" />
