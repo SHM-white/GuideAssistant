@@ -631,6 +631,23 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void CopyBackupDirPath_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(_backups.BackupDirectory);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            ShowBackupResult("已复制备份目录路径。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to copy backup directory path");
+            ShowBackupResult("复制备份目录路径失败，请重试。", true);
+        }
+    }
+
     private async void ValidateBackup_Click(object sender, RoutedEventArgs e)
     {
         SetBackupBusy(true);

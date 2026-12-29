@@ -129,9 +129,11 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="BackupPathText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" Opacity="0.6" VerticalAlignment="Center" />
                             <Button x:Name="OpenBackupDirButton" Grid.Column="1" Content="打开备份目录" Click="OpenBackupDir_Click" />
+                            <Button x:Name="CopyBackupDirPathButton" Grid.Column="2" Content="复制路径" AutomationProperties.Name="复制备份目录路径" Click="CopyBackupDirPath_Click" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="ValidateBackupButton" Content="校验备份包" Click="ValidateBackup_Click" />
