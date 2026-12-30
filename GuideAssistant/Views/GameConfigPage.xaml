@@ -35,6 +35,7 @@
             <Button x:Name="DeleteBtn" Content="删除" Click="DeleteBtn_Click" />
             <Button x:Name="PreviewWorkspaceBtn" Content="预览工作区" Click="PreviewWorkspaceBtn_Click" IsEnabled="False" />
             <Button x:Name="CopyGamesMdBtn" Content="复制清单 (MD)" Click="CopyGamesMdBtn_Click" />
+            <Button x:Name="CopyGamesCsvBtn" Content="复制清单 (CSV)" Click="CopyGamesCsvBtn_Click" />
         </StackPanel>
     </Grid>
 </Page>

@@ -169,6 +169,51 @@ public sealed partial class GameConfigPage : Page
         }.ShowAsync();
     }
 
+    private async void CopyGamesCsvBtn_Click(object sender, RoutedEventArgs e)
+    {
+        static string EscapeCell(string? value)
+        {
+            value ??= string.Empty;
+            return value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0
+                ? "\"" + value.Replace("\"", "\"\"") + "\""
+                : value;
+        }
+
+        string title;
+        string message;
+        try
+        {
+            var games = _repo.GetAll();
+            var csv = new StringBuilder("GameName,GamePath\r\n");
+
+            foreach (var game in games)
+            {
+                csv.Append($"{EscapeCell(game.GameName)},{EscapeCell(game.GamePath)}\r\n");
+            }
+
+            var package = new DataPackage();
+            package.SetText(csv.ToString());
+            Clipboard.SetContent(package);
+            Clipboard.Flush();
+
+            title = "已复制游戏清单 (CSV)";
+            message = $"已将 {games.Count} 个游戏配置复制到剪贴板。";
+        }
+        catch (Exception)
+        {
+            title = "复制失败";
+            message = "无法将游戏清单复制到剪贴板。";
+        }
+
+        await new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            CloseButtonText = "关闭",
+            XamlRoot = this.XamlRoot
+        }.ShowAsync();
+    }
+
     private async void AddBtn_Click(object sender, RoutedEventArgs e)
     {
         var nameBox = new TextBox { PlaceholderText = "游戏名称", Margin = new Thickness(0, 0, 0, 8) };
