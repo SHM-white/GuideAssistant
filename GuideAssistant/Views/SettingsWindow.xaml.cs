@@ -799,38 +799,67 @@ public sealed partial class SettingsWindow : Window
         catch (Exception ex) { ShowBackupResult($"无法打开备份文件夹：{ex.Message}", true); }
     }
 
+    private enum DiagnosticsFormat
+    {
+        PlainText,
+        Markdown,
+        Json
+    }
+
     private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
-        => CopyDiagnostics(asMarkdown: false);
+        => CopyDiagnostics(DiagnosticsFormat.PlainText);
 
     private void CopyDiagnosticsMd_Click(object sender, RoutedEventArgs e)
-        => CopyDiagnostics(asMarkdown: true);
+        => CopyDiagnostics(DiagnosticsFormat.Markdown);
 
-    private void CopyDiagnostics(bool asMarkdown)
+    private void CopyDiagnosticsJson_Click(object sender, RoutedEventArgs e)
+        => CopyDiagnostics(DiagnosticsFormat.Json);
+
+    private void CopyDiagnostics(DiagnosticsFormat format)
     {
         try
         {
-            var appName = typeof(VersionInfo).Assembly.GetName().Name ?? "GuideAssistant";
-            var dataDirectory = App.Services.GetRequiredService<GuideAssistant.Data.Database>().DataDirectory;
-            var bookmarkCount = App.Services.GetRequiredService<BookmarkService>().GetAll().Count;
-            var hotkeyCount = _viewModel.HotkeyRows.Count(
-                row => !string.IsNullOrWhiteSpace(row.CurrentBinding) && row.CurrentBinding != "未绑定");
-            var gameConfigCount = _viewModel.HotkeyScopes.Count(scope => scope.GameConfigId is not null);
+            var diagnostics = new
+            {
+                appName = typeof(VersionInfo).Assembly.GetName().Name ?? "GuideAssistant",
+                version = VersionText.Text,
+                osVersion = Environment.OSVersion.ToString(),
+                osArchitecture = RuntimeInformation.OSArchitecture.ToString(),
+                frameworkDescription = RuntimeInformation.FrameworkDescription,
+                dataDirectory = App.Services.GetRequiredService<GuideAssistant.Data.Database>().DataDirectory,
+                backupDirectory = _backups.BackupDirectory,
+                bookmarkCount = App.Services.GetRequiredService<BookmarkService>().GetAll().Count,
+                hotkeyCount = _viewModel.HotkeyRows.Count(
+                    row => !string.IsNullOrWhiteSpace(row.CurrentBinding) && row.CurrentBinding != "未绑定"),
+                gameConfigCount = _viewModel.HotkeyScopes.Count(scope => scope.GameConfigId is not null),
+                activeLexiconProfileId = _directionService.ActiveLexiconProfileId ?? "默认"
+            };
 
-            var diagnostics = string.Join(Environment.NewLine,
-                $"{appName} 版本：{VersionText.Text}",
-                $"操作系统：{Environment.OSVersion}（{RuntimeInformation.OSArchitecture}）",
-                $".NET 运行时：{RuntimeInformation.FrameworkDescription}",
-                $"数据目录：{dataDirectory}",
-                $"备份目录：{_backups.BackupDirectory}",
-                $"收藏条目数：{bookmarkCount}",
-                $"热键数（当前方案）：{hotkeyCount}",
-                $"游戏配置数：{gameConfigCount}",
-                $"方向词库配置 ID：{_directionService.ActiveLexiconProfileId ?? "默认"}");
+            string clipboardText;
+            if (format == DiagnosticsFormat.Json)
+            {
+                clipboardText = JsonSerializer.Serialize(diagnostics, new JsonSerializerOptions { WriteIndented = true });
+            }
+            else
+            {
+                var plainText = string.Join(Environment.NewLine,
+                    $"{diagnostics.appName} 版本：{diagnostics.version}",
+                    $"操作系统：{diagnostics.osVersion}（{diagnostics.osArchitecture}）",
+                    $".NET 运行时：{diagnostics.frameworkDescription}",
+                    $"数据目录：{diagnostics.dataDirectory}",
+                    $"备份目录：{diagnostics.backupDirectory}",
+                    $"收藏条目数：{diagnostics.bookmarkCount}",
+                    $"热键数（当前方案）：{diagnostics.hotkeyCount}",
+                    $"游戏配置数：{diagnostics.gameConfigCount}",
+                    $"方向词库配置 ID：{diagnostics.activeLexiconProfileId}");
+
+                clipboardText = format == DiagnosticsFormat.Markdown
+                    ? $"```text{Environment.NewLine}{plainText}{Environment.NewLine}```"
+                    : plainText;
+            }
 
             var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            data.SetText(asMarkdown
-                ? $"```text{Environment.NewLine}{diagnostics}{Environment.NewLine}```"
-                : diagnostics);
+            data.SetText(clipboardText);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
             Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
             AboutCopyStatus.Text = "已复制";
