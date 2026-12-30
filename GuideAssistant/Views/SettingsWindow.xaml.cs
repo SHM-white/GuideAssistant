@@ -397,6 +397,30 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private void CopyHotkeysJson_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var rows = _viewModel.HotkeyRows.Select(row => new
+            {
+                DisplayName = row.DisplayName ?? string.Empty,
+                CurrentBinding = row.CurrentBinding ?? string.Empty
+            });
+            var json = JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true });
+
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(json);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            ShowHotkeyProfileStatus(InfoBarSeverity.Success, "当前热键方案已复制为 JSON。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Hotkey profile JSON copy failed");
+            ShowHotkeyProfileStatus(InfoBarSeverity.Error, $"复制热键摘要失败：{ex.Message}");
+        }
+    }
+
     private void ShowHotkeyProfileStatus(InfoBarSeverity severity, string message)
     {
         HotkeyProfileStatusBar.Severity = severity;

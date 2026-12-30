@@ -41,6 +41,7 @@
                             <Button x:Name="CopyHotkeysMdButton" Content="复制 MD" Click="CopyHotkeysMd_Click"
                                     ToolTipService.ToolTip="复制当前热键方案为 Markdown 表格" />
                             <Button x:Name="CopyHotkeysCsvButton" Content="复制 CSV" Click="CopyHotkeysCsv_Click" />
+                            <Button x:Name="CopyHotkeysJsonButton" Content="复制 JSON" Click="CopyHotkeysJson_Click" />
                             <CheckBox x:Name="FilterHotkeysCheckBox" Content="仅看冲突/已修改"
                                       VerticalAlignment="Center" Click="FilterHotkeys_Click" />
                         </StackPanel>
