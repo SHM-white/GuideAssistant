@@ -535,9 +535,17 @@ public sealed partial class SettingsWindow : Window
 
     private void ShowBackupResult(string message, bool error = false)
     {
-        BackupResult.Severity = error ? InfoBarSeverity.Error : InfoBarSeverity.Success;
+        ShowBackupResult(error ? InfoBarSeverity.Error : InfoBarSeverity.Success, string.Empty, message);
+    }
+
+    private void ShowBackupResult(InfoBarSeverity severity, string title, string message)
+    {
+        BackupResult.Severity = severity;
+        BackupResult.Title = title;
         BackupResult.Message = message;
         BackupResult.IsOpen = true;
+        CopyBackupResultButton.IsEnabled = !string.IsNullOrWhiteSpace(BackupResult.Title)
+            || !string.IsNullOrWhiteSpace(BackupResult.Message);
     }
 
     private void AuditBookmarks_Click(object sender, RoutedEventArgs e)
@@ -556,9 +564,7 @@ public sealed partial class SettingsWindow : Window
                 summary += $"分类：{string.Join("、", countsByKind)}。";
             }
 
-            BackupResult.Severity = issueCount == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
-            BackupResult.Message = summary;
-            BackupResult.IsOpen = true;
+            ShowBackupResult(issueCount == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning, string.Empty, summary);
         }
         catch (Exception ex)
         {
@@ -614,16 +620,14 @@ public sealed partial class SettingsWindow : Window
 
             var report = DatabaseMigrationValidator.ValidateSchema(schema, actualVersion);
             var versionText = actualVersion?.ToString() ?? "缺失或无效";
-            BackupResult.Severity = report.Ok && actualVersion.HasValue ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
-            BackupResult.Message = $"数据库体检：共 {schema.Count} 张表，当前版本 {versionText}（目标 {report.TargetVersion}），校验发现 {report.Mismatches.Count} 项不匹配。";
-            BackupResult.IsOpen = true;
+            var severity = report.Ok && actualVersion.HasValue ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
+            ShowBackupResult(severity, string.Empty,
+                $"数据库体检：共 {schema.Count} 张表，当前版本 {versionText}（目标 {report.TargetVersion}），校验发现 {report.Mismatches.Count} 项不匹配。");
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "Database audit failed");
-            BackupResult.Severity = InfoBarSeverity.Error;
-            BackupResult.Message = $"数据库体检失败：{ex.Message}";
-            BackupResult.IsOpen = true;
+            ShowBackupResult($"数据库体检失败：{ex.Message}", true);
         }
     }
 
@@ -693,6 +697,26 @@ public sealed partial class SettingsWindow : Window
         {
             Log.Warning(ex, "Failed to copy backup directory path");
             ShowBackupResult("复制备份目录路径失败，请重试。", true);
+        }
+    }
+
+    private void CopyBackupResult_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var title = BackupResult.Title?.Trim();
+            var message = BackupResult.Message?.Trim();
+            var text = $"{title}\r\n{message}".Trim();
+            if (text.Length == 0) return;
+
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to copy backup result");
         }
     }
 

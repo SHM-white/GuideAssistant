@@ -144,6 +144,7 @@
                             <Button x:Name="ValidateBackupButton" Content="校验备份包" Click="ValidateBackup_Click" />
                             <Button Content="收藏夹体检" Click="AuditBookmarks_Click" />
                             <Button Content="数据库体检" Click="AuditDatabase_Click" />
+                            <Button x:Name="CopyBackupResultButton" Content="复制结果" IsEnabled="False" Click="CopyBackupResult_Click" />
                         </StackPanel>
                         <InfoBar x:Name="BackupResult" IsOpen="False" IsClosable="True" />
                     </StackPanel>
