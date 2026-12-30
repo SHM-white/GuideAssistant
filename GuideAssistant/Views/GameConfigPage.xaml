@@ -36,6 +36,7 @@
             <Button x:Name="PreviewWorkspaceBtn" Content="预览工作区" Click="PreviewWorkspaceBtn_Click" IsEnabled="False" />
             <Button x:Name="CopyGamesMdBtn" Content="复制清单 (MD)" Click="CopyGamesMdBtn_Click" />
             <Button x:Name="CopyGamesCsvBtn" Content="复制清单 (CSV)" Click="CopyGamesCsvBtn_Click" />
+            <Button x:Name="CopyGamesJsonBtn" Content="复制清单 (JSON)" Click="CopyGamesJsonBtn_Click" />
         </StackPanel>
     </Grid>
 </Page>

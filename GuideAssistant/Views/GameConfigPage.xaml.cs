@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using GuideAssistant.Data;
 using GuideAssistant.Models;
 using GuideAssistant.Services;
@@ -197,6 +199,47 @@ public sealed partial class GameConfigPage : Page
             Clipboard.Flush();
 
             title = "已复制游戏清单 (CSV)";
+            message = $"已将 {games.Count} 个游戏配置复制到剪贴板。";
+        }
+        catch (Exception)
+        {
+            title = "复制失败";
+            message = "无法将游戏清单复制到剪贴板。";
+        }
+
+        await new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            CloseButtonText = "关闭",
+            XamlRoot = this.XamlRoot
+        }.ShowAsync();
+    }
+
+    private async void CopyGamesJsonBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string title;
+        string message;
+        try
+        {
+            var games = _repo.GetAll();
+            var entries = games.Select(game => new
+            {
+                gameName = game.GameName ?? string.Empty,
+                gamePath = game.GamePath ?? string.Empty
+            });
+            var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+
+            var package = new DataPackage();
+            package.SetText(json);
+            Clipboard.SetContent(package);
+            Clipboard.Flush();
+
+            title = "已复制游戏清单 (JSON)";
             message = $"已将 {games.Count} 个游戏配置复制到剪贴板。";
         }
         catch (Exception)
