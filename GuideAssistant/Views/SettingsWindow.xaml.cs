@@ -168,6 +168,15 @@ public sealed partial class SettingsWindow : Window
             UpdateHotkeyConflictHint();
     }
 
+    private void HotkeySearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && !string.IsNullOrEmpty(HotkeySearchBox.Text))
+        {
+            HotkeySearchBox.Text = string.Empty;
+            e.Handled = true;
+        }
+    }
+
     private void UpdateHotkeyScopeUi()
     {
         ResetGameHotkeysButton.IsEnabled = _viewModel.EditingGameConfigId is not null;

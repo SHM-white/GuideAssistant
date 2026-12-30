@@ -77,6 +77,15 @@ public sealed partial class GameConfigPage : Page
         ApplyGameFilter();
     }
 
+    private void GameSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && !string.IsNullOrEmpty(GameSearchBox.Text))
+        {
+            GameSearchBox.Text = string.Empty;
+            e.Handled = true;
+        }
+    }
+
     private void GameList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         PreviewWorkspaceBtn.IsEnabled = GameList.SelectedItem is GameConfig;

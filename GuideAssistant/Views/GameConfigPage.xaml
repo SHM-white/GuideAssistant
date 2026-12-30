@@ -18,7 +18,7 @@
         <TextBlock Text="游戏管理（自动检测与专属快捷键）" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12" />
 
         <TextBox x:Name="GameSearchBox" Grid.Row="1" Width="280" HorizontalAlignment="Left" Margin="0,0,0,8"
-                 PlaceholderText="搜索游戏名称或路径…" TextChanged="GameSearchBox_TextChanged" />
+                 PlaceholderText="搜索游戏名称或路径（Esc 清空）…" TextChanged="GameSearchBox_TextChanged" KeyDown="GameSearchBox_KeyDown" />
 
         <!-- Game list -->
         <ListView x:Name="GameList" Grid.Row="2" SelectionMode="Single" SelectionChanged="GameList_SelectionChanged">
