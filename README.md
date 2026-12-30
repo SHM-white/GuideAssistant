@@ -53,3 +53,4 @@ Windows 游戏内攻略辅助工具：WinUI 3 + WebView2 嵌入攻略视频，WP
 - “设置 → 显示”中的“复制显示配置”会复制 Markdown 格式的显示配置摘要。
 - “设置 → 数据与备份”中的“复制结果”（`CopyBackupResultButton`）会复制校验或体检的 InfoBar 文本。
 - “设置 → 关于”中的“复制诊断 (JSON)”会复制 JSON 格式的诊断信息。
+- 工具栏搜索框（`SearchBox`）和字幕搜索框（`SubtitleSearchBox`）均支持按 `Esc` 清空当前搜索内容。
