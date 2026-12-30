@@ -891,6 +891,44 @@ public sealed partial class SettingsWindow : Window
     private void ResetDisplay_Click(object sender, RoutedEventArgs e)
         => OpacitySlider.Value = DefaultOpacity;
 
+    private async void CopyDisplaySummary_Click(object sender, RoutedEventArgs e)
+    {
+        string message;
+        try
+        {
+            var lexicon = (DirectionLexiconCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "未选择";
+            var markdown = string.Join(Environment.NewLine,
+                "## 显示配置",
+                "",
+                $"- 字幕覆盖窗口：{(SubtitleToggle.IsChecked == true ? "启用" : "关闭")}",
+                $"- 小地图覆盖窗口：{(MinimapToggle.IsChecked == true ? "启用" : "关闭")}",
+                $"- 小地图文字过滤：{(MinimapFilterToggle.IsChecked == true ? "启用" : "关闭")}",
+                $"- 方位词词库：{lexicon}",
+                $"- 透明度：{OpacitySlider.Value * 100:0}%");
+
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(markdown);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            message = "显示配置已复制到剪贴板。";
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to copy display settings summary");
+            message = "复制显示配置失败，请重试。";
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "复制显示配置",
+            Content = message,
+            CloseButtonText = "确定",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+        await dialog.ShowAsync();
+    }
+
     private void LoadDisplaySettings()
     {
         SubtitleToggle.IsChecked = _viewModel.IsSubtitleEnabled;

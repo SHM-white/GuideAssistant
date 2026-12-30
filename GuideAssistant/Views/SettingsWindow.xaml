@@ -96,6 +96,7 @@
                                     StepFrequency="0.05" Width="200" VerticalAlignment="Center" />
                             <Button x:Name="ResetDisplayButton" Content="恢复默认透明度" Click="ResetDisplay_Click"
                                     VerticalAlignment="Center" />
+                            <Button x:Name="CopyDisplaySummaryButton" Content="复制显示配置" Click="CopyDisplaySummary_Click" />
                         </StackPanel>
                         <TextBlock x:Name="OpacityLabel" FontSize="12" Opacity="0.6" />
                         <StackPanel Spacing="6">
