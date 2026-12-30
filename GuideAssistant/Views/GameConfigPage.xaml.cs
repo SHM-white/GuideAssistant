@@ -20,6 +20,7 @@ public sealed partial class GameConfigPage : Page
     private readonly BookmarkService _bookmarks;
     private readonly WindowId _windowId;
     private readonly Func<string?> _getSavedLayoutPresetId;
+    private GameConfig[] _allGames = Array.Empty<GameConfig>();
     public event Action? GamesChanged;
 
     public GameConfigPage(GameRepository repo, GameDetector detector, HotkeyConfigManager hotkeys,
@@ -55,7 +56,25 @@ public sealed partial class GameConfigPage : Page
 
     private void LoadGames()
     {
-        GameList.ItemsSource = _repo.GetAll();
+        _allGames = _repo.GetAll().ToArray();
+        ApplyGameFilter();
+    }
+
+    private void ApplyGameFilter()
+    {
+        if (GameSearchBox is null || GameList is null) return;
+
+        var query = GameSearchBox.Text;
+        GameList.ItemsSource = string.IsNullOrEmpty(query)
+            ? _allGames
+            : _allGames.Where(game =>
+                game.GameName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+                game.GamePath?.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToArray();
+    }
+
+    private void GameSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        ApplyGameFilter();
     }
 
     private void GameList_SelectionChanged(object sender, SelectionChangedEventArgs e)
