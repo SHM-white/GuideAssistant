@@ -149,6 +149,8 @@
                                         PlaceholderText="搜索标题 / 标签 / 备注..."
                                         Width="160" Height="28" FontSize="12"
                                         TextChanged="SearchBox_TextChanged"
+                                        KeyDown="SearchBox_KeyDown"
+                                        ToolTipService.ToolTip="Esc 清空"
                                         QuerySubmitted="SearchBox_QuerySubmitted" />
                         <Button x:Name="SaveMomentButton" Grid.Column="2" Height="28" Padding="8,0"
                                 Background="Transparent" BorderThickness="0"
@@ -205,7 +207,8 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="SubtitleSearchBox"
-                                 PlaceholderText="搜索字幕"
+                                 PlaceholderText="搜索字幕（Esc 清空）"
+                                 KeyDown="SubtitleSearchBox_KeyDown"
                                  AutomationProperties.Name="搜索字幕" />
                         <CheckBox x:Name="SubtitleDirectionOnlyCheck" Grid.Column="1"
                                   Content="仅方位" MinWidth="0" VerticalAlignment="Center" />

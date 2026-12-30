@@ -282,6 +282,15 @@ public sealed partial class ToolbarWindow : Window
     private void SubtitleSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
         RefreshSubtitleSearch();
 
+    private void SubtitleSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && !string.IsNullOrEmpty(SubtitleSearchBox.Text))
+        {
+            SubtitleSearchBox.Text = string.Empty;
+            e.Handled = true;
+        }
+    }
+
     private void SubtitleDirectionOnlyCheck_Changed(object sender, RoutedEventArgs e) =>
         RefreshSubtitleSearch();
 
@@ -560,6 +569,15 @@ public sealed partial class ToolbarWindow : Window
     private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         _viewModel.SearchBookmarksCommand.Execute(args.QueryText);
+    }
+
+    private void SearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && !string.IsNullOrEmpty(SearchBox.Text))
+        {
+            SearchBox.Text = string.Empty;
+            e.Handled = true;
+        }
     }
 
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
