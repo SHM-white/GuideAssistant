@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using GuideAssistant.Services;
@@ -162,6 +162,12 @@ public sealed partial class SettingsWindow : Window
         UpdateHotkeyConflictHint();
     }
 
+    private void HotkeySearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_viewModel is not null)
+            UpdateHotkeyConflictHint();
+    }
+
     private void UpdateHotkeyScopeUi()
     {
         ResetGameHotkeysButton.IsEnabled = _viewModel.EditingGameConfigId is not null;
@@ -171,6 +177,7 @@ public sealed partial class SettingsWindow : Window
 
     private void UpdateHotkeyConflictHint()
     {
+        var query = (HotkeySearchBox?.Text ?? string.Empty).Trim();
         var profile = new Models.HotkeyProfile
         {
             Bindings = _viewModel.HotkeyRows
@@ -187,7 +194,7 @@ public sealed partial class SettingsWindow : Window
         var advisories = HotkeyConflictAnalyzer.Analyze(profile).Advisories
             .Where(a => a.Code != "EMPTY_BINDING")
             .ToList();
-        UpdateHotkeyList(advisories.SelectMany(a => a.Actions));
+        UpdateHotkeyList(advisories.SelectMany(a => a.Actions), query);
         if (advisories.Count == 0)
         {
             HotkeyConflictBar.IsOpen = false;
@@ -219,16 +226,33 @@ public sealed partial class SettingsWindow : Window
         HotkeyConflictBar.IsOpen = true;
     }
 
-    private void UpdateHotkeyList(IEnumerable<string> conflictingActions)
+    private void UpdateHotkeyList(IEnumerable<string> conflictingActions, string query)
     {
-        if (FilterHotkeysCheckBox.IsChecked != true)
+        bool filterConflictingOrModified = FilterHotkeysCheckBox.IsChecked == true;
+        if (!filterConflictingOrModified && string.IsNullOrEmpty(query))
         {
             if (HotkeyList.ItemsSource != _viewModel.HotkeyRows)
                 HotkeyList.ItemsSource = _viewModel.HotkeyRows;
             return;
         }
 
-        var filteredRows = _viewModel.GetConflictingOrModifiedHotkeyRows(conflictingActions);
+        IEnumerable<HotkeyRow> rows = filterConflictingOrModified
+            ? _viewModel.GetConflictingOrModifiedHotkeyRows(conflictingActions)
+            : _viewModel.HotkeyRows;
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            var scopeName = _viewModel.HotkeyScopes
+                .FirstOrDefault(scope => scope.GameConfigId == _viewModel.EditingGameConfigId)?.Name;
+            if (scopeName?.Contains(query, StringComparison.OrdinalIgnoreCase) != true)
+            {
+                rows = rows.Where(row =>
+                    row.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    row.CurrentBinding.Contains(query, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        var filteredRows = rows as HotkeyRow[] ?? rows.ToArray();
         if (HotkeyList.ItemsSource is not HotkeyRow[] currentRows || !currentRows.SequenceEqual(filteredRows))
             HotkeyList.ItemsSource = filteredRows;
     }

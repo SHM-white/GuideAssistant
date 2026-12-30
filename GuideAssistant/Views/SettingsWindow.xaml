@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Window
     x:Class="GuideAssistant.Views.SettingsWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -33,7 +33,7 @@
                         <ComboBox x:Name="HotkeyScopeSelector" Header="编辑方案" MinWidth="220"
                                   HorizontalAlignment="Left"
                                   DisplayMemberPath="Name" SelectionChanged="HotkeyScope_SelectionChanged" />
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="ResetGameHotkeysButton" Content="恢复继承全局"
                                     Click="ResetGameHotkeys_Click" />
                             <Button x:Name="ExportHotkeysButton" Content="导出热键" Click="ExportHotkeys_Click" />
@@ -42,8 +42,11 @@
                                     ToolTipService.ToolTip="复制当前热键方案为 Markdown 表格" />
                             <Button x:Name="CopyHotkeysCsvButton" Content="复制 CSV" Click="CopyHotkeysCsv_Click" />
                             <Button x:Name="CopyHotkeysJsonButton" Content="复制 JSON" Click="CopyHotkeysJson_Click" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
                             <CheckBox x:Name="FilterHotkeysCheckBox" Content="仅看冲突/已修改"
                                       VerticalAlignment="Center" Click="FilterHotkeys_Click" />
+                            <TextBox x:Name="HotkeySearchBox" PlaceholderText="搜索热键…" MinWidth="180" VerticalAlignment="Center" TextChanged="HotkeySearchBox_TextChanged" />
                         </StackPanel>
                         <TextBlock x:Name="HotkeyScopeHint" FontSize="12" Opacity="0.7"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />
