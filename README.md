@@ -48,3 +48,8 @@ Windows 游戏内攻略辅助工具：WinUI 3 + WebView2 嵌入攻略视频，WP
 - 导入采用**替换**而非合并，下次启动时生效；重启前可以取消。只接受与当前数据库结构和版本匹配的备份（最大 32 MB）。
 - 恢复前自动保存 `before-import-*.json`，失败时保留原有数据；导入前备份不会随每日备份自动清理。恢复的游戏配置包含辅助器路径和启动参数，请只导入自己信任的文件。
 - 数据及备份位于 `%LOCALAPPDATA%\GuideAssistant` 和其 `backups` 子目录，设置页面显示当前实际路径。
+- “设置 → 快捷键”支持搜索（`HotkeySearchBox`，按 `Esc` 清空），可用“复制 JSON”（`CopyHotkeysJsonButton`）复制快捷键配置。
+- “设置 → 游戏管理”支持搜索（`GameSearchBox`，按 `Esc` 清空），可选择“复制清单 (CSV)”或“复制清单 (JSON)”。
+- “设置 → 显示”中的“复制显示配置”会复制 Markdown 格式的显示配置摘要。
+- “设置 → 数据与备份”中的“复制结果”（`CopyBackupResultButton`）会复制校验或体检的 InfoBar 文本。
+- “设置 → 关于”中的“复制诊断 (JSON)”会复制 JSON 格式的诊断信息。
